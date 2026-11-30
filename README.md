@@ -55,3 +55,7 @@ LingoQuest, its repository and its Supabase project are separate; do not deploy 
 ## First production build
 
 The Cloudflare Git connection is configured for this repository's `main` branch, with root `/` and deploy command `npx wrangler deploy`. This documentation-only commit triggers the first Cloudflare build without changing app code.
+
+## Writing Lab
+
+IELTS Writing practice (techniques, spaced-repetition drills, Task 1 and Task 2 writing with offline checks and AI feedback). See `docs/writing-lab.md`. The Speaking Lab is voice only.

@@ -110,16 +110,85 @@ const runVoiceAnalysis=async(env,prompt)=>{
  throw new Error(lastError||'No analysis provider is configured.');
 };
 
+const WRITING_CRITERIA = { ta: 'Task Achievement / Task Response', cc: 'Coherence & Cohesion', lr: 'Lexical Resource', gra: 'Grammatical Range & Accuracy' };
+const countEssayWords=text=>String(text||'').trim().split(/\s+/).filter(x=>/[A-Za-z0-9]/.test(x)).length;
+const roundBand=n=>{const v=Number(n);if(!Number.isFinite(v))return null;return Math.min(9,Math.max(1,Math.round(v*2)/2))};
+const normaliseWhitespace=s=>String(s||'').replace(/\s+/g,' ').trim().toLowerCase();
+const writingFeedbackPrompt=({task,kind,tone,question,chart,essay,minWords,words})=>{
+ const taskName=task===1?(kind==='letter'?'Task 1 (General Training letter)':'Task 1 (Academic)'):'Task 2 (essay)';
+ return 'You are an experienced IELTS Writing examiner and coach. Assess the learner\'s '+taskName+' response using the publicly described IELTS Writing band descriptors: '+
+  (task===1?(kind==='letter'?'Task Achievement (purpose, tone, all bullet points covered)':'Task Achievement (clear overview, key features, accurate and selected data)'):'Task Response (all parts addressed, clear position, ideas developed and supported)')+', Coherence and Cohesion, Lexical Resource, Grammatical Range and Accuracy. '+
+  'Be accurate, conservative and consistent. Do not inflate bands. Estimate in 0.5 steps. Be honest that this is an estimate. '+
+  'Scoring rules: if the response is under the minimum word count, Task Achievement/Response cannot exceed 5.0. '+
+  (task===1&&kind!=='letter'?'Without a clear overview, Task Achievement is capped around 5.0. Check every number the learner reports against the data given and mention inaccuracies. Explaining reasons or giving opinions is not needed in Task 1. ':'')+
+  (task===2?'A response without a clear, consistent position is capped around 5.0 to 6.0 for Task Response. ':'')+
+  'Do not reward memorised templates or wording copied from the question. '+
+  'Quote the learner exactly in every "original" field; never invent text that is not in the essay. Keep each explanation short and concrete. '+
+  'Write explanations in Vietnamese and write corrected sentences, vocabulary and model text in English. '+
+  'Task kind: '+kind+(tone?' ('+tone+' tone)':'')+'. Minimum words: '+minWords+'. Learner word count: '+words+'.\n'+
+  'QUESTION:\n'+question+'\n'+(chart?'DATA FOR THE TASK (use it to check accuracy):\n'+chart+'\n':'')+
+  'LEARNER RESPONSE:\n'+essay+'\n'+
+  'Return ONLY JSON with this exact shape: {"estimate":{"ta":number,"cc":number,"lr":number,"gra":number,"note":string},"summary":string,"strengths":[string],"priorities":[{"criterion":"ta|cc|lr|gra","issue":string,"fix":string}],'+
+  '"paraphrase":{"done":boolean,"comment":string,"betterIntro":string},"structure":[{"item":string,"status":"ok|warn|bad","comment":string}],'+
+  '"corrections":[{"original":string,"improved":string,"reason":string}],"vocab":[{"original":string,"better":string,"why":string}],'+
+  '"rewrite":{"paragraph":string,"note":string},"nextSteps":[string]}. '+
+  'Limits: strengths at most 4, priorities at most 4 (the biggest levers for a higher band), corrections at most 6 (the most important real errors), vocab at most 5, structure at most 6, nextSteps at most 3. '+
+  'In "rewrite" give an improved version of the learner\'s weakest paragraph that keeps their ideas.';
+};
+const callGeminiJson=async(env,prompt,{model,maxTokens=3500,timeoutMs=45000}={})=>{
+ if(!env.GEMINI_API_KEY)return {result:null,detail:'Gemini API key is not configured.'};
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
+ try{
+  const response=await fetch('https://generativelanguage.googleapis.com/v1beta/models/'+model+':generateContent',{
+   method:'POST',headers:{'content-type':'application/json','x-goog-api-key':env.GEMINI_API_KEY},
+   body:JSON.stringify({contents:[{role:'user',parts:[{text:prompt}]}],generationConfig:{temperature:0.3,responseMimeType:'application/json',maxOutputTokens:maxTokens}}),
+   signal:controller.signal
+  });
+  const data=await response.json().catch(()=>({}));
+  if(!response.ok)return {result:null,detail:limit(data?.error?.message||('Gemini HTTP '+response.status),260)};
+  const raw=(data.candidates?.[0]?.content?.parts||[]).map(x=>x.text||'').join('').trim().replace(/^\x60{3}(?:json)?\s*/i,'').replace(/\s*\x60{3}$/,'');
+  try{return {result:JSON.parse(raw),modelUsed:model,detail:''}}catch(_){return {result:null,detail:'Gemini returned invalid JSON.'}}
+ }catch(err){return {result:null,detail:controller.signal.aborted?'Gemini timeout':limit(err&&err.message||err,200)}}
+ finally{clearTimeout(timer)}
+};
+const cleanWritingFeedback=(result,{essay,minWords,words})=>{
+ const r=result&&typeof result==='object'?result:{};
+ const e=r.estimate&&typeof r.estimate==='object'?r.estimate:{};
+ let ta=roundBand(e.ta),cc=roundBand(e.cc),lr=roundBand(e.lr),gra=roundBand(e.gra);
+ const notes=[];
+ if(words<minWords&&ta!==null&&ta>5){ta=5;notes.push('Bài viết chưa đủ '+minWords+' từ nên Task Achievement/Response bị giới hạn ở 5.0.')}
+ const parts=[ta,cc,lr,gra];
+ const complete=parts.every(x=>x!==null);
+ const overall=complete?roundBand(parts.reduce((a,b)=>a+b,0)/4):null;
+ const text=normaliseWhitespace(essay);
+ const inEssay=s=>{const q=normaliseWhitespace(s);return q.length>=4&&text.includes(q)};
+ const list=(arr,max,fn)=>Array.isArray(arr)?arr.slice(0,max).map(fn).filter(Boolean):[];
+ const str=(v,n)=>limit(v,n).trim();
+ const critName=k=>WRITING_CRITERIA[String(k||'').toLowerCase()]||str(k,60);
+ return {
+  estimate:{overall,ta,cc,lr,gra,note:(str(e.note,260)||'Đây là ước tính tham khảo dựa trên tiêu chí công khai của IELTS, không phải điểm thi chính thức.')+(notes.length?' '+notes.join(' '):'')},
+  summary:str(r.summary,600),
+  strengths:list(r.strengths,4,x=>str(x,240)||null),
+  priorities:list(r.priorities,4,x=>{const issue=str(x&&x.issue,260),fix=str(x&&x.fix,320);return issue&&fix?{criterion:critName(x.criterion),issue,fix}:null}),
+  paraphrase:{done:!!(r.paraphrase&&r.paraphrase.done),comment:str(r.paraphrase&&r.paraphrase.comment,320),betterIntro:str(r.paraphrase&&r.paraphrase.betterIntro,420)},
+  structure:list(r.structure,6,x=>{const item=str(x&&x.item,90),comment=str(x&&x.comment,260);const status=['ok','warn','bad'].includes(x&&x.status)?x.status:'warn';return item&&comment?{item,status,comment}:null}),
+  corrections:list(r.corrections,6,x=>{const original=str(x&&x.original,240),improved=str(x&&x.improved,280),reason=str(x&&x.reason,280);return original&&improved&&inEssay(original)?{original,improved,reason}:null}),
+  vocab:list(r.vocab,5,x=>{const original=str(x&&x.original,120),better=str(x&&x.better,160),why=str(x&&x.why,240);return original&&better&&inEssay(original)?{original,better,why}:null}),
+  rewrite:{paragraph:str(r.rewrite&&r.rewrite.paragraph,1400),note:str(r.rewrite&&r.rewrite.note,220)},
+  nextSteps:list(r.nextSteps,3,x=>str(x,260)||null)
+ };
+};
+
 export default {
  async fetch(req,env) {
   const url=new URL(req.url),path=url.pathname;
-  if(!['/evaluate','/health','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze'].includes(path)){return env.ASSETS?.fetch(req)||new Response('Not found',{status:404})}
+  if(!['/evaluate','/health','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze','/writing/feedback'].includes(path)){return env.ASSETS?.fetch(req)||new Response('Not found',{status:404})}
   const allowed=String(env.ALLOWED_ORIGIN||url.origin).replace(/\/$/,'');
   const incoming=req.headers.get('origin');
   if(incoming&&incoming!==allowed)return new Response('Origin not allowed',{status:403});
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:headers(allowed)});
   if(path==='/health'&&req.method==='GET')return reply({ok:true,aiReady:!!env.GEMINI_API_KEY||!!env.AI?.run,voiceReady:!!env.OPENAI_API_KEY&&!!env.SUPABASE_URL&&!!env.SUPABASE_PUBLISHABLE_KEY,geminiLiveReady:!!env.GEMINI_API_KEY&&!!env.SUPABASE_URL&&!!env.SUPABASE_PUBLISHABLE_KEY,providers:{openai:!!env.OPENAI_API_KEY,gemini:!!env.GEMINI_API_KEY,workersAI:!!env.AI?.run},model:env.GEMINI_MODEL||'gemini-3.5-flash-lite',fallbackModel:env.GEMINI_FALLBACK_MODEL||'gemini-3.8-flash',workersAIModel:WORKERS_AI_TEXT_MODEL},200,allowed);
-  if(!['/evaluate','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze'].includes(path)||req.method!=='POST')return reply({error:'Method not allowed'},405,allowed);
+  if(!['/evaluate','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze','/writing/feedback'].includes(path)||req.method!=='POST')return reply({error:'Method not allowed'},405,allowed);
   if(path!=='/voice/session'&&!env.GEMINI_API_KEY&&!env.AI?.run)return reply({error:'AI chưa được cấu hình: cần GEMINI_API_KEY hoặc Workers AI binding.'},503,allowed);
   try{
    if(Number(req.headers.get('content-length')||0)>9e6)return reply({error:'Ghi âm quá lớn.'},413,allowed);
@@ -267,12 +336,12 @@ export default {
      const sessionId=String(b.sessionId||'');
      if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(sessionId))return reply({error:'Session ID không hợp lệ.'},400,allowed);
      const sessionResponse=await fetch(env.SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/speakwise_voice_sessions?id=eq.'+encodeURIComponent(sessionId)+'&select=id,owner_id,topic,cefr_level',{
-       headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,authorization:'Bearer '+String(req.headers.get('authorization')||'')}
+       headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,authorization:String(req.headers.get('authorization')||'')}
      });
      const sessions=await sessionResponse.json().catch(()=>[]);
      if(!sessionResponse.ok||!Array.isArray(sessions)||!sessions.length||sessions[0].owner_id!==user.id)return reply({error:'Không tìm thấy buổi học hoặc bạn không có quyền truy cập.'},404,allowed);
      const turnsResponse=await fetch(env.SUPABASE_URL.replace(/\/$/,'')+'/rest/v1/speakwise_voice_turns?session_id=eq.'+encodeURIComponent(sessionId)+'&select=turn_id,speaker,text,status,occurred_at&order=turn_index.asc&limit=100',{
-       headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,authorization:'Bearer '+String(req.headers.get('authorization')||'')}
+       headers:{apikey:env.SUPABASE_PUBLISHABLE_KEY,authorization:String(req.headers.get('authorization')||'')}
      });
      const storedTurns=await turnsResponse.json().catch(()=>[]);
      if(!turnsResponse.ok||!Array.isArray(storedTurns))return reply({error:'Không thể tải transcript đã lưu để phân tích.'},503,allowed);
@@ -322,6 +391,35 @@ export default {
      }
    }
 
+   if(path==='/writing/feedback'){
+     if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return reply({error:'Thiếu cấu hình Supabase.'},503,allowed);
+     const user=await verifySupabaseUser(req,env);
+     if(!user)return reply({error:'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.'},401,allowed);
+     const task=Number(b.task)===1?1:Number(b.task)===2?2:0;
+     if(!task)return reply({error:'Task không hợp lệ.'},400,allowed);
+     const kind=String(b.kind||'').replace(/[^a-z0-9_-]/gi,'').slice(0,24)||(task===1?'academic':'essay');
+     const tone=['formal','informal'].includes(b.tone)?b.tone:'';
+     const question=limit(b.question,1600).trim(),chart=limit(b.chart,2600).trim(),essay=limit(b.essay,7000).trim();
+     const minWords=Math.min(400,Math.max(100,Number(b.minWords)||(task===1?150:250)));
+     const words=countEssayWords(essay);
+     if(!question)return reply({error:'Thiếu đề bài.'},400,allowed);
+     if(words<30)return reply({error:'Bài viết quá ngắn để chấm (cần ít nhất khoảng 30 từ).'},400,allowed);
+     const prompt=writingFeedbackPrompt({task,kind,tone,question,chart,essay,minWords,words});
+     const model=env.GEMINI_WRITING_MODEL||env.GEMINI_FALLBACK_MODEL||'gemini-3.8-flash';
+     let {result,modelUsed,detail}=await callGeminiJson(env,prompt,{model,maxTokens:3800,timeoutMs:45000});
+     if(!result&&env.GEMINI_API_KEY&&model!==(env.GEMINI_MODEL||'gemini-3.5-flash-lite')){
+       const second=await callGeminiJson(env,prompt,{model:env.GEMINI_MODEL||'gemini-3.5-flash-lite',maxTokens:3800,timeoutMs:30000});
+       if(second.result){result=second.result;modelUsed=second.modelUsed}else detail=detail||second.detail;
+     }
+     if(!result&&env.AI?.run){
+       try{result=await workersAiJson(env,prompt,3000);modelUsed='Cloudflare Workers AI ('+WORKERS_AI_TEXT_MODEL+')'}
+       catch(fallbackError){return reply({error:'AI chấm bài hiện không khả dụng.',detail:detail||describeAIError(fallbackError)},503,allowed)}
+     }
+     if(!result)return reply({error:'Chưa có nhà cung cấp AI khả dụng cho Writing Lab.',detail},503,allowed);
+     const cleaned=cleanWritingFeedback(result,{essay,minWords,words});
+     if(cleaned.estimate.overall===null)return reply({error:'AI trả về kết quả chưa đầy đủ. Hãy thử lại.'},502,allowed);
+     return reply({...cleaned,modelUsed,words},200,allowed);
+   }
    if(path==='/hint'){
      const phrase=limit(b.phrase,180).trim(),meaning=limit(b.meaning,240).trim();
      const topic=limit(b.topic,100).trim(),example=limit(b.example,500).trim();

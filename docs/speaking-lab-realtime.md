@@ -1,5 +1,7 @@
 # Speaking Lab — Realtime Voice MVP
 
+> The Speaking Lab is voice only. The former text conversation was replaced by the Writing Lab (see `docs/writing-lab.md`).
+
 ## Scope
 
 This feature adds a separate Voice Mode to the existing Speaking Lab. The current Text Mode and turn-based microphone recording flow remain available and are not replaced.

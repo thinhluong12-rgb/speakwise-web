@@ -148,7 +148,7 @@ test('Speaking Lab no longer shows consent, recent sessions, starters, principle
 });
 
 test('the topic collocations are sent to the coach and to the report', () => {
-  assert.match(indexHtml, /window\.SpeakwiseSpeaking=\{targets:speakingTargetPhrases\}/);
+  assert.match(indexHtml, /window\.SpeakwiseSpeaking=\{targets:speakingTargetPhrases,newPractice:/);
   assert.match(browser, /targetPhrases/);
   assert.match(browser, /post\('\/voice\/analyze',\{sessionId:s\.dbId,targetPhrases:s\.targets\|\|\[\]\}\)/);
   assert.match(worker, /const coachInstructions=/);
@@ -208,7 +208,7 @@ test('Collocations Coach AI will help you use follows the selected Conversation 
 
 test('the Conversation topic dropdown lists the web topics and the page reads the selected topic', () => {
   assert.match(indexHtml, /const speakingTopicNames=\(\)=>/);
-  assert.match(indexHtml, /<select id="slTopic">'\+speakingTopicNames\(\)\.map/);
+  assert.match(indexHtml, /<select id="slTopic">'\+topicNames\.map/);
   assert.match(indexHtml, /if\(e\.target\.id==='slTopic'&&ui\.speakingTopic!==e\.target\.value\)\{ui\.speakingTopic=e\.target\.value;[^}]*render\(\)\}/);
   assert.match(indexHtml, /<aside class="sw-sl-side">'\+speakingTargetsCard\(\)\+'<\/aside>/);
 });
@@ -276,7 +276,7 @@ test('the collocation card matches the Coach AI panel height and scrolls inside'
   assert.match(indexHtml, /\.sw-sl-targets-card\{position:absolute;inset:0;display:flex;flex-direction:column;overflow:hidden/);
   assert.match(indexHtml, /\.sw-sl-targets-card \.sw-sl-target-list\{flex:1 1 auto;min-height:0;overflow-y:auto/);
   assert.match(indexHtml, /\.sw-sl-targets-card\{position:static;max-height:480px\}/);
-  assert.match(indexHtml, /ui\.targetsEpoch=Date\.now\(\);ui\.speakingStarted=false/);
+  assert.match(indexHtml, /ui\.speakingTopic=e\.target\.value;ui\.targetsEpoch=Date\.now\(\);render\(\)/);
 });
 
 test('sync never writes back shared topics and entries that have no owner', async () => {
@@ -324,7 +324,7 @@ test('sign-in screen shows the logo, the email and password form, then Google be
   assert.match(block, /signInWithPassword/);
   assert.match(block, /signUp\(/);
   assert.match(block, /resetPasswordForEmail/);
-  assert.match(indexHtml, /sync\.js\?v=8/);
+  assert.match(indexHtml, /sync\.js\?v=9/);
 });
 
 test('bottom-left account chip shows a small avatar with the name; its menu changes photo and name or signs out', () => {

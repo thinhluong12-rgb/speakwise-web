@@ -308,3 +308,112 @@ test('Gemini Live coach is told which collocations the learner already used succ
   assert.doesNotMatch(text, /"handle a heavy workload" \(xử lý\) \[already used/);
   assert.match(text, /low priority/);
 });
+
+/* ---------- Writing Lab feedback ---------- */
+const ESSAY = 'The line graph compares the proportion of homes with online access in three nations between 2000 and 2020. Overall, access rose in every country, whereas Country C remained the most stable. In 2000 Country C led with 35 percent. By 2020 Country A had climbed sharply to 88 percent, which was considerably higher than the other two.';
+const ESSAY_LONG = ESSAY + ' Country B, by contrast, began at only 5 percent but rose steadily to 80 percent by the end of the period. Taken together, the figures show that the gap between the three countries narrowed considerably over the two decades, even though Country C stayed ahead until about 2010.';
+const writingBody = (extra = {}) => ({ task: 1, kind: 'line', question: 'The graph shows internet access in three countries from 2000 to 2020.', chart: 'Country A: 10, 30, 55, 75, 88.', essay: ESSAY_LONG, minWords: 100, ...extra });
+const geminiOk = payload => json({ candidates: [{ content: { parts: [{ text: JSON.stringify(payload) }] } }] });
+const aiPayload = (over = {}) => ({
+  estimate: { ta: 7, cc: 6.5, lr: 6.5, gra: 6, note: '' },
+  summary: 'Tóm tắt', strengths: ['Có overview'], priorities: [{ criterion: 'ta', issue: 'Thiếu số liệu', fix: 'Thêm số liệu chính.' }],
+  paraphrase: { done: true, comment: 'Tốt', betterIntro: 'The graph illustrates...' }, structure: [{ item: 'Overview', status: 'ok', comment: 'Rõ' }],
+  corrections: [{ original: 'Country C led with 35 percent', improved: 'Country C led, at 35 percent', reason: 'Dấu phẩy' }, { original: 'a sentence the learner never wrote', improved: 'x', reason: 'bịa' }],
+  vocab: [{ original: 'sharply', better: 'dramatically', why: 'đa dạng' }, { original: 'never written word', better: 'y', why: 'bịa' }],
+  rewrite: { paragraph: 'Improved paragraph.', note: 'Đoạn yếu nhất' }, nextSteps: ['Luyện overview'], ...over
+});
+
+test('Writing feedback requires a signed-in learner', async t => {
+  let aiCalls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('/auth/v1/user')) return json({ message: 'invalid' }, 401);
+    if (String(url).includes('generativelanguage')) aiCalls++;
+    throw new Error('Unexpected network request: ' + url);
+  });
+  const response = await worker.fetch(request('/writing/feedback', writingBody()), { ...baseEnv, GEMINI_API_KEY: 'x' });
+  assert.equal(response.status, 401);
+  assert.equal(aiCalls, 0);
+});
+
+test('Writing feedback validates the request before calling the AI', async t => {
+  let aiCalls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (String(url).includes('generativelanguage')) aiCalls++;
+    throw new Error('Unexpected network request: ' + url);
+  });
+  const env = { ...baseEnv, GEMINI_API_KEY: 'x' };
+  assert.equal((await worker.fetch(request('/writing/feedback', writingBody({ task: 3 })), env)).status, 400);
+  assert.equal((await worker.fetch(request('/writing/feedback', writingBody({ question: '' })), env)).status, 400);
+  assert.equal((await worker.fetch(request('/writing/feedback', writingBody({ essay: 'Too short to assess.' })), env)).status, 400);
+  assert.equal(aiCalls, 0);
+});
+
+test('Writing feedback is cleaned: bands in half steps, overall computed, invented quotes removed', async t => {
+  let prompt = '';
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (target.includes('generativelanguage')) { prompt = JSON.parse(options.body).contents[0].parts[0].text; return geminiOk(aiPayload({ estimate: { ta: 7.3, cc: 6.5, lr: 6.5, gra: 6, note: '' } })); }
+    throw new Error('Unexpected network request: ' + target);
+  });
+  const response = await worker.fetch(request('/writing/feedback', writingBody()), { ...baseEnv, GEMINI_API_KEY: 'x' });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.deepEqual([body.estimate.ta, body.estimate.cc, body.estimate.lr, body.estimate.gra], [7.5, 6.5, 6.5, 6]);
+  assert.equal(body.estimate.overall, 6.5, 'mean 6.625 rounds to the nearest half band');
+  assert.equal(body.corrections.length, 1, 'a correction that quotes text the learner never wrote is dropped');
+  assert.equal(body.vocab.length, 1);
+  assert.equal(body.priorities[0].criterion, 'Task Achievement / Task Response');
+  assert.match(prompt, /DATA FOR THE TASK/);
+  assert.match(prompt, /Country A: 10, 30, 55, 75, 88\./);
+  assert.match(prompt, /Vietnamese/);
+  assert.match(prompt, /Do not inflate bands/);
+});
+
+test('Writing feedback caps Task Achievement when the response is under the word limit', async t => {
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target.includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (target.includes('generativelanguage')) return geminiOk(aiPayload({ estimate: { ta: 8, cc: 7, lr: 7, gra: 7, note: '' } }));
+    throw new Error('Unexpected network request: ' + target);
+  });
+  const body = await (await worker.fetch(request('/writing/feedback', writingBody({ essay: ESSAY, minWords: 150 })), { ...baseEnv, GEMINI_API_KEY: 'x' })).json();
+  assert.equal(body.estimate.ta, 5);
+  assert.equal(body.estimate.overall, 6.5);
+  assert.match(body.estimate.note, /chưa đủ 150 từ/);
+});
+
+test('Writing feedback falls back to the second Gemini model and reports provider errors', async t => {
+  const models = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target.includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (target.includes('generativelanguage')) { models.push(target.match(/models\/([^:]+):/)[1]); return models.length === 1 ? json({ error: { message: 'overloaded' } }, 503) : geminiOk(aiPayload()); }
+    throw new Error('Unexpected network request: ' + target);
+  });
+  const ok = await worker.fetch(request('/writing/feedback', writingBody()), { ...baseEnv, GEMINI_API_KEY: 'x', GEMINI_WRITING_MODEL: 'gemini-3.8-flash', GEMINI_MODEL: 'gemini-3.5-flash-lite' });
+  assert.equal(ok.status, 200);
+  assert.deepEqual(models, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+
+  t.mock.restoreAll();
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    return json({ error: { message: 'quota' } }, 429);
+  });
+  const failed = await worker.fetch(request('/writing/feedback', writingBody()), { ...baseEnv, GEMINI_API_KEY: 'x' });
+  assert.equal(failed.status, 503);
+});
+
+test('Voice analysis forwards the learner token to Supabase unchanged (no doubled Bearer prefix)', async t => {
+  const seen = [];
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: { adult_verified: true } });
+    if (target.includes('/rest/v1/')) { seen.push(options.headers.authorization); return json([]); }
+    throw new Error('Unexpected network request: ' + target);
+  });
+  await worker.fetch(request('/voice/analyze', { sessionId: '11111111-1111-4111-8111-111111111111' }, 'abc.def.ghi'), { ...baseEnv, GEMINI_API_KEY: 'x' });
+  assert.ok(seen.length >= 1);
+  for (const header of seen) assert.equal(header, 'Bearer abc.def.ghi');
+});

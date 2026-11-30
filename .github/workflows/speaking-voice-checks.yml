@@ -5,6 +5,10 @@ on:
     paths:
       - "ai-worker.js"
       - "public/speaking-voice.js"
+      - "public/sync.js"
+      - "public/writing-lab.js"
+      - "public/writing-content.js"
+      - "public/index.html"
       - "tests/**"
       - "supabase/migrations/**"
       - ".github/workflows/speaking-voice-checks.yml"
@@ -27,5 +31,8 @@ jobs:
         run: |
           node --check ai-worker.js
           node --check public/speaking-voice.js
+          node --check public/sync.js
+          node --check public/writing-content.js
+          node --check public/writing-lab.js
       - name: Run Voice Mode contract and Worker behavior tests
         run: npm run test:speaking

@@ -335,6 +335,13 @@
      const usedMerged={...(st.speakingUsed||{})};
      for(const [id,rec] of Object.entries(rem.speakingUsed||{})){if(!id||!rec||typeof rec!=='object')continue;const mine=usedMerged[id];if(!mine||String(mine.updatedAt||'')<String(rec.updatedAt||''))usedMerged[id]=rec}
      st.speakingUsed=usedMerged;
+     // Writing Lab progress: a lesson stays learned once any device marked it; for each drill the most recent answer wins.
+     const wl=st.writing=(st.writing&&typeof st.writing==='object')?st.writing:{};
+     wl.lessonsDone=wl.lessonsDone&&typeof wl.lessonsDone==='object'?wl.lessonsDone:{};
+     wl.drills=wl.drills&&typeof wl.drills==='object'?wl.drills:{};
+     const remoteWriting=rem.writing&&typeof rem.writing==='object'?rem.writing:{};
+     for(const [id,when] of Object.entries(remoteWriting.lessonsDone||{})){if(id&&typeof when==='string'&&!wl.lessonsDone[id])wl.lessonsDone[id]=when}
+     for(const [id,r] of Object.entries(remoteWriting.drills||{})){if(!id||!r||typeof r!=='object')continue;const mine=wl.drills[id];if(!mine||String(mine.last||'')<String(r.last||''))wl.drills[id]={box:r.box|0,seen:r.seen|0,correct:r.correct|0,last:String(r.last||''),due:String(r.due||'')}}
      // Profile picture: the most recently changed one wins (a removal is a record with dataUrl null).
      const remoteAvatar=rem.profile&&rem.profile.avatar;
      if(remoteAvatar&&typeof remoteAvatar==='object'&&(remoteAvatar.dataUrl===null||validAvatar(remoteAvatar))){
@@ -408,6 +415,10 @@
      settings:st.settings||{},lastPractice:st.lastPractice||null,learningJourney:st.learningJourney||null,
      deletedMistakeIds:[...new Set(st.deletedMistakeIds||[])].slice(-400),
      profile:{avatar:(customAvatar&&(customAvatar.dataUrl===null||validAvatar(customAvatar)))?customAvatar:null},
+     writing:{
+      lessonsDone:Object.fromEntries(Object.entries((st.writing&&st.writing.lessonsDone)||{}).filter(([id,v])=>id&&typeof v==='string').slice(0,60)),
+      drills:Object.fromEntries(Object.entries((st.writing&&st.writing.drills)||{}).filter(([id,r])=>id&&r&&typeof r==='object').slice(0,300).map(([id,r])=>[id,{box:r.box|0,seen:r.seen|0,correct:r.correct|0,last:String(r.last||''),due:String(r.due||'')}]))
+     },
      speakingUsed:Object.fromEntries(Object.entries(st.speakingUsed||{}).filter(([id,r])=>id&&r&&typeof r==='object').sort((a,b)=>String(b[1].updatedAt||'').localeCompare(String(a[1].updatedAt||''))).slice(0,1500))
    }};
    const prefResult=await api.from('speakwise_preferences').upsert(preferences,{onConflict:'user_id'});
@@ -475,5 +486,6 @@
    }
   });
  }
- window.SpeakwiseSync={init,scheduleSave};
+ async function getAccessToken(){if(!api)return '';try{const r=await api.auth.getSession();return (r&&r.data&&r.data.session&&r.data.session.access_token)||'';}catch(_){return '';}}
+ window.SpeakwiseSync={init,scheduleSave,getAccessToken};
 })();
