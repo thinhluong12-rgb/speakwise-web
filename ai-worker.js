@@ -179,16 +179,53 @@ const cleanWritingFeedback=(result,{essay,minWords,words})=>{
  };
 };
 
+const exerciseFeedbackPrompt=({type,task,level,ask,stimulus,requirements,reference,answer})=>
+ 'You are a friendly, precise IELTS Writing teacher. The learner is doing a SHORT practice exercise, not a full essay. Skill practised: '+type+(task?' (Task '+task+')':'')+'. Difficulty level: '+level+' of 3.\n'+
+ 'EXERCISE INSTRUCTION:\n'+ask+'\n'+
+ 'MATERIAL GIVEN TO THE LEARNER:\n'+stimulus+'\n'+
+ 'REQUIREMENTS THE LEARNER WAS ASKED TO MEET:\n'+requirements.map(r=>'- '+r).join('\n')+'\n'+
+ (reference?'ONE POSSIBLE GOOD ANSWER (reference only; the learner does not have to match it and other correct answers are fine):\n'+reference+'\n':'')+
+ 'LEARNER ANSWER:\n'+answer+'\n'+
+ 'Evaluate the answer against the requirements and IELTS Writing standards for this skill. For tasks with data, verify every number against the material. Be encouraging but honest, concrete and brief. '+
+ 'Write explanations in Vietnamese and write corrections and model text in English. Quote the learner exactly in every "original" field and never invent text that is not in the answer. Do not penalise valid alternatives. '+
+ 'Return ONLY JSON with this exact shape: {"verdict":"excellent|good|needs_work","score":number,"summary":string,"requirementChecks":[{"requirement":string,"met":boolean,"comment":string}],"strengths":[string],'+
+ '"issues":[{"type":"grammar|vocabulary|cohesion|task|accuracy","problem":string,"fix":string}],"corrections":[{"original":string,"improved":string,"reason":string}],"improved":string,'+
+ '"alternatives":[{"label":string,"text":string,"note":string}],"tip":string}. '+
+ 'Rules: score is 0 to 10. "improved" is the learner\'s own answer with the minimum edits needed to fix its errors (return it unchanged if it is already correct). '+
+ '"alternatives" must contain exactly two different good versions: the first labelled "Giữ ý, sửa lỗi" (close to the learner\'s version) and the second labelled "Nâng cao hơn" (more sophisticated, would earn a higher band). '+
+ 'Limits: one requirementChecks entry per requirement (at most 8), strengths at most 3, issues at most 4, corrections at most 5, one short tip.';
+const cleanExerciseFeedback=(result,{answer,requirements})=>{
+ const r=result&&typeof result==='object'?result:{};
+ const str=(v,n)=>limit(v,n).trim();
+ const text=normaliseWhitespace(answer);
+ const inAnswer=s=>{const q=normaliseWhitespace(s);return q.length>=3&&text.includes(q)};
+ const list=(arr,max,fn)=>Array.isArray(arr)?arr.slice(0,max).map(fn).filter(Boolean):[];
+ let score=Number(r.score);score=Number.isFinite(score)?Math.min(10,Math.max(0,Math.round(score*2)/2)):null;
+ let verdict=['excellent','good','needs_work'].includes(r.verdict)?r.verdict:null;
+ if(!verdict&&score!==null)verdict=score>=8?'excellent':score>=5.5?'good':'needs_work';
+ const checks=list(r.requirementChecks,8,x=>{const requirement=str(x&&x.requirement,220);return requirement?{requirement,met:x.met===true,comment:str(x&&x.comment,260)}:null});
+ return {
+  verdict,score,summary:str(r.summary,420),
+  requirementChecks:checks,
+  strengths:list(r.strengths,3,x=>str(x,240)||null),
+  issues:list(r.issues,4,x=>{const problem=str(x&&x.problem,260),fix=str(x&&x.fix,300);const type=['grammar','vocabulary','cohesion','task','accuracy'].includes(x&&x.type)?x.type:'task';return problem&&fix?{type,problem,fix}:null}),
+  corrections:list(r.corrections,5,x=>{const original=str(x&&x.original,240),improved=str(x&&x.improved,280),reason=str(x&&x.reason,260);return original&&improved&&inAnswer(original)?{original,improved,reason}:null}),
+  improved:str(r.improved,900),
+  alternatives:list(r.alternatives,2,x=>{const t=str(x&&x.text,900);return t?{label:str(x&&x.label,40)||'Phương án',text:t,note:str(x&&x.note,260)}:null}),
+  tip:str(r.tip,320)
+ };
+};
+
 export default {
  async fetch(req,env) {
   const url=new URL(req.url),path=url.pathname;
-  if(!['/evaluate','/health','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze','/writing/feedback'].includes(path)){return env.ASSETS?.fetch(req)||new Response('Not found',{status:404})}
+  if(!['/evaluate','/health','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze','/writing/feedback','/writing/exercise-feedback'].includes(path)){return env.ASSETS?.fetch(req)||new Response('Not found',{status:404})}
   const allowed=String(env.ALLOWED_ORIGIN||url.origin).replace(/\/$/,'');
   const incoming=req.headers.get('origin');
   if(incoming&&incoming!==allowed)return new Response('Origin not allowed',{status:403});
   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:headers(allowed)});
   if(path==='/health'&&req.method==='GET')return reply({ok:true,aiReady:!!env.GEMINI_API_KEY||!!env.AI?.run,voiceReady:!!env.OPENAI_API_KEY&&!!env.SUPABASE_URL&&!!env.SUPABASE_PUBLISHABLE_KEY,geminiLiveReady:!!env.GEMINI_API_KEY&&!!env.SUPABASE_URL&&!!env.SUPABASE_PUBLISHABLE_KEY,providers:{openai:!!env.OPENAI_API_KEY,gemini:!!env.GEMINI_API_KEY,workersAI:!!env.AI?.run},model:env.GEMINI_MODEL||'gemini-3.5-flash-lite',fallbackModel:env.GEMINI_FALLBACK_MODEL||'gemini-3.8-flash',workersAIModel:WORKERS_AI_TEXT_MODEL},200,allowed);
-  if(!['/evaluate','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze','/writing/feedback'].includes(path)||req.method!=='POST')return reply({error:'Method not allowed'},405,allowed);
+  if(!['/evaluate','/generate','/hint','/conversation','/voice/session','/voice/gemini-token','/voice/analyze','/writing/feedback','/writing/exercise-feedback'].includes(path)||req.method!=='POST')return reply({error:'Method not allowed'},405,allowed);
   if(path!=='/voice/session'&&!env.GEMINI_API_KEY&&!env.AI?.run)return reply({error:'AI chưa được cấu hình: cần GEMINI_API_KEY hoặc Workers AI binding.'},503,allowed);
   try{
    if(Number(req.headers.get('content-length')||0)>9e6)return reply({error:'Ghi âm quá lớn.'},413,allowed);
@@ -391,6 +428,35 @@ export default {
      }
    }
 
+   if(path==='/writing/exercise-feedback'){
+     if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return reply({error:'Thiếu cấu hình Supabase.'},503,allowed);
+     const user=await verifySupabaseUser(req,env);
+     if(!user)return reply({error:'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.'},401,allowed);
+     const type=limit(b.type,80).trim(),ask=limit(b.ask,420).trim(),stimulus=limit(b.stimulus,1600).trim(),reference=limit(b.reference,900).trim(),answer=limit(b.answer,1800).trim();
+     const task=[1,2].includes(Number(b.task))?Number(b.task):0;
+     const level=[1,2,3].includes(Number(b.level))?Number(b.level):2;
+     const requirements=(Array.isArray(b.requirements)?b.requirements:[]).slice(0,8).map(x=>limit(x,200).trim()).filter(Boolean);
+     if(!type||!ask)return reply({error:'Thiếu thông tin bài tập.'},400,allowed);
+     if(!requirements.length)return reply({error:'Thiếu yêu cầu của bài tập.'},400,allowed);
+     const words=countEssayWords(answer);
+     if(words<3)return reply({error:'Câu trả lời quá ngắn để chấm.'},400,allowed);
+     if(words>420)return reply({error:'Câu trả lời quá dài cho một bài tập ngắn.'},400,allowed);
+     const prompt=exerciseFeedbackPrompt({type,task,level,ask,stimulus,requirements,reference,answer});
+     const model=env.GEMINI_WRITING_MODEL||env.GEMINI_FALLBACK_MODEL||'gemini-3.8-flash';
+     let {result,modelUsed,detail}=await callGeminiJson(env,prompt,{model,maxTokens:2400,timeoutMs:35000});
+     if(!result&&env.GEMINI_API_KEY&&model!==(env.GEMINI_MODEL||'gemini-3.5-flash-lite')){
+       const second=await callGeminiJson(env,prompt,{model:env.GEMINI_MODEL||'gemini-3.5-flash-lite',maxTokens:2400,timeoutMs:25000});
+       if(second.result){result=second.result;modelUsed=second.modelUsed}else detail=detail||second.detail;
+     }
+     if(!result&&env.AI?.run){
+       try{result=await workersAiJson(env,prompt,2000);modelUsed='Cloudflare Workers AI ('+WORKERS_AI_TEXT_MODEL+')'}
+       catch(fallbackError){return reply({error:'AI chấm bài hiện không khả dụng.',detail:detail||describeAIError(fallbackError)},503,allowed)}
+     }
+     if(!result)return reply({error:'Chưa có nhà cung cấp AI khả dụng cho Writing Lab.',detail},503,allowed);
+     const cleaned=cleanExerciseFeedback(result,{answer,requirements});
+     if(!cleaned.verdict||!cleaned.summary)return reply({error:'AI trả về kết quả chưa đầy đủ. Hãy thử lại.'},502,allowed);
+     return reply({...cleaned,modelUsed,words},200,allowed);
+   }
    if(path==='/writing/feedback'){
      if(!env.SUPABASE_URL||!env.SUPABASE_PUBLISHABLE_KEY)return reply({error:'Thiếu cấu hình Supabase.'},503,allowed);
      const user=await verifySupabaseUser(req,env);

@@ -417,3 +417,76 @@ test('Voice analysis forwards the learner token to Supabase unchanged (no double
   assert.ok(seen.length >= 1);
   for (const header of seen) assert.equal(header, 'Bearer abc.def.ghi');
 });
+
+/* ---------- Writing Lab short exercise feedback ---------- */
+const exBody = (extra = {}) => ({
+  type: 'Paraphrase đề Task 1', task: 1, level: 1, ask: 'Viết lại câu đề bài (1 câu).', stimulus: 'The graph shows the percentage of households with internet access.',
+  requirements: ['Đổi động từ shows', 'Đổi percentage'], reference: 'The line graph compares the proportion of homes online.',
+  answer: 'The line graph compares the percentage of homes with internet access.', ...extra
+});
+const exAi = (over = {}) => ({
+  verdict: 'good', score: 7.3, summary: 'Tốt', requirementChecks: [{ requirement: 'Đổi động từ shows', met: true, comment: 'OK' }, { requirement: 'Đổi percentage', met: false, comment: 'Chưa đổi' }],
+  strengths: ['a', 'b', 'c', 'd'], issues: [{ type: 'vocabulary', problem: 'Chưa đổi percentage', fix: 'Dùng proportion' }, { type: 'weird', problem: 'x', fix: 'y' }],
+  corrections: [{ original: 'the percentage of homes', improved: 'the proportion of homes', reason: 'đa dạng' }, { original: 'text never written', improved: 'z', reason: 'bịa' }],
+  improved: 'The line graph compares the percentage of homes with internet access.',
+  alternatives: [{ label: 'Giữ ý, sửa lỗi', text: 'A', note: 'n' }, { label: 'Nâng cao hơn', text: 'B', note: 'm' }, { label: 'thừa', text: 'C', note: '' }], tip: 'Mẹo', ...over
+});
+
+test('Exercise feedback requires login and validates the request', async t => {
+  let aiCalls = 0;
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('/auth/v1/user')) return json({ message: 'bad' }, 401);
+    if (String(url).includes('generativelanguage')) aiCalls++;
+    throw new Error('Unexpected network request: ' + url);
+  });
+  assert.equal((await worker.fetch(request('/writing/exercise-feedback', exBody()), { ...baseEnv, GEMINI_API_KEY: 'x' })).status, 401);
+  t.mock.restoreAll();
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (String(url).includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (String(url).includes('generativelanguage')) aiCalls++;
+    throw new Error('Unexpected network request: ' + url);
+  });
+  const env = { ...baseEnv, GEMINI_API_KEY: 'x' };
+  assert.equal((await worker.fetch(request('/writing/exercise-feedback', exBody({ requirements: [] })), env)).status, 400);
+  assert.equal((await worker.fetch(request('/writing/exercise-feedback', exBody({ answer: 'Hi' })), env)).status, 400);
+  assert.equal((await worker.fetch(request('/writing/exercise-feedback', exBody({ ask: '' })), env)).status, 400);
+  assert.equal((await worker.fetch(request('/writing/exercise-feedback', exBody({ answer: 'a '.repeat(430) })), env)).status, 400);
+  assert.equal(aiCalls, 0);
+});
+
+test('Exercise feedback is cleaned: verdict, half-step score, no invented quotes, two alternatives', async t => {
+  let prompt = '';
+  t.mock.method(globalThis, 'fetch', async (url, options = {}) => {
+    const target = String(url);
+    if (target.includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (target.includes('generativelanguage')) { prompt = JSON.parse(options.body).contents[0].parts[0].text; return geminiOk(exAi()); }
+    throw new Error('Unexpected network request: ' + target);
+  });
+  const response = await worker.fetch(request('/writing/exercise-feedback', exBody()), { ...baseEnv, GEMINI_API_KEY: 'x' });
+  const body = await response.json();
+  assert.equal(response.status, 200);
+  assert.equal(body.verdict, 'good');
+  assert.equal(body.score, 7.5);
+  assert.equal(body.strengths.length, 3);
+  assert.equal(body.issues[1].type, 'task', 'unknown issue types fall back to task');
+  assert.equal(body.corrections.length, 1, 'a correction quoting text that is not in the answer is dropped');
+  assert.equal(body.alternatives.length, 2);
+  assert.equal(body.requirementChecks[1].met, false);
+  assert.match(prompt, /SHORT practice exercise/);
+  assert.match(prompt, /REQUIREMENTS THE LEARNER WAS ASKED TO MEET:\n- Đổi động từ shows\n- Đổi percentage/);
+  assert.match(prompt, /ONE POSSIBLE GOOD ANSWER/);
+  assert.match(prompt, /Giữ ý, sửa lỗi/);
+});
+
+test('Exercise feedback derives the verdict from the score and falls back to a second model', async t => {
+  const models = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    const target = String(url);
+    if (target.includes('/auth/v1/user')) return json({ id: 'u1', app_metadata: {} });
+    if (target.includes('generativelanguage')) { models.push(target.match(/models\/([^:]+):/)[1]); return models.length === 1 ? json({ error: { message: 'busy' } }, 503) : geminiOk(exAi({ verdict: 'whatever', score: 9 })); }
+    throw new Error('Unexpected network request: ' + target);
+  });
+  const body = await (await worker.fetch(request('/writing/exercise-feedback', exBody()), { ...baseEnv, GEMINI_API_KEY: 'x', GEMINI_WRITING_MODEL: 'gemini-3.8-flash', GEMINI_MODEL: 'gemini-3.5-flash-lite' })).json();
+  assert.equal(body.verdict, 'excellent');
+  assert.deepEqual(models, ['gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+});

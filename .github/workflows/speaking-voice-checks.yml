@@ -8,6 +8,7 @@ on:
       - "public/sync.js"
       - "public/writing-lab.js"
       - "public/writing-content.js"
+      - "public/writing-practice.js"
       - "public/index.html"
       - "tests/**"
       - "supabase/migrations/**"
@@ -33,6 +34,7 @@ jobs:
           node --check public/speaking-voice.js
           node --check public/sync.js
           node --check public/writing-content.js
+          node --check public/writing-practice.js
           node --check public/writing-lab.js
       - name: Run Voice Mode contract and Worker behavior tests
         run: npm run test:speaking

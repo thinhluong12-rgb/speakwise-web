@@ -9,8 +9,20 @@ which is now voice only.
 | --- | --- |
 | Kỹ thuật | 20 short lessons (Vietnamese explanations, English examples): the four assessment criteria, Task 1 paraphrase, overview, structure, trend and comparison language, tenses, process and map, letters, Task 2 question types, introductions, PEEL paragraphs, idea development, conclusions, cohesion, grammar for development, topic collocations, common mistakes, time management and proofreading. |
 | Luyện nhớ | 70 multiple-choice drills across 13 skills. Spaced repetition (Leitner boxes 0, 1, 3, 7, 14 days): a wrong answer drops to box 0 and returns in the next session, a right answer moves up one box. Sessions are 10 questions, due items first, then unseen items. |
-| Viết bài | 8 Task 1 prompts (line, bar, pie, table, process, formal and informal letter; the charts are drawn from data in `public/writing-content.js`) and 12 Task 2 prompts covering the five essay types. Word counter, optional timer (20 or 40 minutes), a technique checklist, an offline quick check and AI feedback. |
+| Thực hành | 66 guided short-writing exercises in 20 types (paraphrase for Task 1 and 2, overview, trend, comparison, Task 1 body paragraph, process, map, thesis, Task 2 introduction, PEEL paragraph, developing an idea, conclusion, rewriting with a given structure, sentence combining, cohesion, error correction, formal register, hedging, letter paragraph). The learner writes, runs an instant requirement check, then asks the AI for a verdict, per-requirement feedback, sentence corrections, a minimally corrected version and two revision options ("Giữ ý, sửa lỗi" and "Nâng cao hơn"). A model answer can be revealed after trying. |
+| Viết bài | 9 Task 1 prompts (line, bar, pie, table, process, map, formal and informal letter; the charts and maps are drawn from data in `public/writing-content.js`) and 17 Task 2 prompts covering the five essay types. Word counter, optional timer (20 or 40 minutes), a technique checklist, an offline quick check and AI feedback. |
 | Bài đã viết | The last 15 essays that received AI feedback, with the saved text, the quick check and the AI report. |
+
+## Short-writing practice
+
+Exercises live in `public/writing-practice.js`. Each one has the task, what to write, requirements, offline rules and a model answer.
+`SpeakwiseWritingPractice.check()` evaluates the rules in the browser (length, required structures, forbidden words, number of numbers or
+sentences, copying from the question). `tests/writing-lab.test.mjs` verifies that every model answer passes its own rules, that returning the
+given text unchanged never passes, and that a few alternative valid answers are accepted.
+
+`POST /writing/exercise-feedback` (login required) returns `verdict` (excellent, good, needs_work), a 0 to 10 score in half steps,
+per-requirement checks, strengths, issues, corrections (only kept if the quoted text is really in the answer), the minimally corrected answer,
+two alternatives and a tip. The learner's answers stay on the device; the result (best verdict, attempts, score) is synced.
 
 ## Quick check (offline)
 

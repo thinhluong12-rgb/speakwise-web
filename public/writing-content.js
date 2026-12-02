@@ -506,7 +506,7 @@
 
 
   /* ---------- Practice prompts ---------- */
-  D.task1Kinds = { line: 'Line graph', bar: 'Bar chart', pie: 'Pie charts', table: 'Table', process: 'Process', letter: 'Letter (GT)' };
+  D.task1Kinds = { line: 'Line graph', bar: 'Bar chart', pie: 'Pie charts', table: 'Table', process: 'Process', map: 'Map', letter: 'Letter (GT)' };
   D.task2Types = { opinion: 'Opinion', discussion: 'Discussion', advdis: 'Advantages & disadvantages', problem: 'Problem & solution', twopart: 'Two-part question' };
 
   D.task1 = [
@@ -539,6 +539,12 @@
       question: 'The diagram below shows how plastic bottles are recycled. Summarise the information by selecting and reporting the main features.',
       chart: { type: 'process', steps: ['Used plastic bottles are collected from recycling bins', 'The bottles are transported to a recycling plant', 'Workers and machines sort the bottles by type and colour', 'The bottles are washed and shredded into small flakes', 'The flakes are melted and formed into pellets', 'The pellets are used to make new products such as containers and fibre for clothing'] },
       focus: ['Quy trình tuyến tính 6 bước.', 'Dùng present simple passive và từ nối thứ tự.', 'Overview: nói số bước, điểm đầu và điểm cuối.'] },
+    { id: 'w1-map-village', kind: 'map', title: 'Village development', minWords: 150, minutes: 20,
+      question: 'The maps below show a village in 2000 and in 2020. Summarise the information by selecting and reporting the main features, and make comparisons where relevant.',
+      chart: { type: 'map', maps: [
+        { title: '2000', features: ['Farmland in the north of the village', 'A small school in the centre', 'A pond beside the main road', 'A few houses along the river'] },
+        { title: '2020', features: ['A housing estate in the north, built on the former farmland', 'The school extended, with a new playground', 'The pond filled in and replaced by a car park', 'More houses along the river and a new supermarket beside the main road'] }] },
+      focus: ['Thay đổi chung: làng trở nên đô thị hóa hơn.', 'Dùng bị động quá khứ (was replaced, was extended, was built) và từ chỉ vị trí.', 'Gợi ý nhóm: phía bắc và trung tâm trong một đoạn, khu vực ven đường và ven sông trong đoạn còn lại.'] },
     { id: 'w1-letter-formal', kind: 'letter', title: 'Letter: a damaged product', minWords: 150, minutes: 20, tone: 'formal',
       question: 'You recently bought a product online but it arrived damaged. Write a letter to the company. In your letter: describe what is wrong with the product; explain what you would like the company to do; say when you need the problem to be solved.',
       focus: ['Không biết tên người nhận: Dear Sir or Madam, ... Yours faithfully,', 'Mỗi gạch đầu dòng một đoạn ngắn có chi tiết.', 'Giọng trang trọng, không viết tắt.'] },
@@ -583,12 +589,28 @@
       seeds: ['Lý do: độc lập tài chính, kết hôn muộn, ưu tiên sự nghiệp, quyền riêng tư.', 'Tích cực: tự lập, phát triển cá nhân. Tiêu cực: cô đơn, giảm gắn kết cộng đồng.', 'Chọn một đánh giá tổng thể rõ ràng.'] },
     { id: 'w2-opinion-elderly', type: 'opinion', topic: 'Family', minWords: 250, minutes: 40,
       question: 'Young people today spend too little time with older family members. To what extent do you agree or disagree?',
-      seeds: ['Nguyên nhân gốc: sống xa, bận học và làm việc, thiết bị số.', 'Hệ quả: mất kết nối giữa các thế hệ, mất kinh nghiệm sống.', 'Có thể đồng ý một phần và nêu cách cải thiện.'] }
+      seeds: ['Nguyên nhân gốc: sống xa, bận học và làm việc, thiết bị số.', 'Hệ quả: mất kết nối giữa các thế hệ, mất kinh nghiệm sống.', 'Có thể đồng ý một phần và nêu cách cải thiện.'] },
+    { id: 'w2-advdis-tourism', type: 'advdis', topic: 'Tourism', minWords: 250, minutes: 40,
+      question: 'International tourism has grown rapidly in recent decades. What are the advantages and disadvantages for the countries that receive large numbers of tourists?',
+      seeds: ['Lợi: tạo việc làm và nguồn thu ngoại tệ, thúc đẩy bảo tồn di sản.', 'Hại: quá tải hạ tầng, ô nhiễm, giá cả tăng với người dân địa phương.', 'Mỗi đoạn thân bài một mặt, có ví dụ cụ thể.'] },
+    { id: 'w2-discussion-online', type: 'discussion', topic: 'Education', minWords: 250, minutes: 40,
+      question: 'Some people believe that online learning is as effective as classroom teaching, while others disagree. Discuss both views and give your own opinion.',
+      seeds: ['Ủng hộ: linh hoạt thời gian, tiết kiệm chi phí, tiếp cận được nhiều khóa học.', 'Phản đối: thiếu tương tác trực tiếp, khó giữ động lực, hạn chế thực hành.', 'Ý kiến riêng có thể là kết hợp cả hai (blended learning) nhưng vẫn cần lập trường rõ.'] },
+    { id: 'w2-problem-obesity', type: 'problem', topic: 'Health', minWords: 250, minutes: 40,
+      question: 'Obesity rates are rising in many countries. What are the causes of this problem, and what can be done to reduce it?',
+      seeds: ['Nguyên nhân: thức ăn chế biến sẵn rẻ, lối sống ít vận động, quảng cáo.', 'Giải pháp: giáo dục dinh dưỡng, thuế đồ uống có đường, quy hoạch không gian vận động.', 'Mỗi giải pháp nên gắn với một nguyên nhân.'] },
+    { id: 'w2-twopart-rural', type: 'twopart', topic: 'Society', minWords: 250, minutes: 40,
+      question: 'In many countries, young people are leaving rural areas to live in cities. Why is this happening? What problems can it cause?',
+      seeds: ['Lý do: cơ hội việc làm, giáo dục, dịch vụ và lối sống đô thị.', 'Vấn đề: nông thôn thiếu lao động, dân số già hóa; thành phố quá tải, nhà ở đắt đỏ.', 'Đoạn 1 trả lời Why, đoạn 2 trả lời What problems.'] },
+    { id: 'w2-opinion-lifeskills', type: 'opinion', topic: 'Education', minWords: 250, minutes: 40,
+      question: 'Schools should spend less time on exams and more time teaching practical life skills. To what extent do you agree or disagree?',
+      seeds: ['Ủng hộ: kỹ năng tài chính, giao tiếp, giải quyết vấn đề hữu ích cho cuộc sống.', 'Lưu ý: kỳ thi vẫn cần để đo kiến thức và bảo đảm công bằng.', 'Có thể đồng ý một phần và nêu cách cân bằng.'] }
   ];
 
   /* Technique checklists shown while writing. */
   D.checklists = {
     academic: ['Mở bài paraphrase đề (không chép nguyên văn)', 'Có overview 1 đến 2 câu nêu xu hướng hoặc điểm khác biệt chính', 'Số liệu được chọn lọc và nhóm hợp lý (không liệt kê hết)', 'Dùng từ chỉ xu hướng và so sánh đa dạng', 'Dùng ước lượng cho vài số liệu (approximately, just under)', 'Thì nhất quán và không nêu ý kiến cá nhân'],
+    map: ['Mở bài paraphrase đề', 'Overview nêu thay đổi chung (khu vực đô thị hóa hơn, thêm hay mất gì)', 'Dùng bị động quá khứ (was replaced, was built, was extended)', 'Dùng từ chỉ vị trí (to the north of, beside, in the centre)', 'Nhóm thay đổi theo khu vực, không liệt kê lan man'],
     process: ['Mở bài paraphrase đề', 'Overview nêu số bước, điểm bắt đầu và điểm kết thúc', 'Dùng present simple passive', 'Từ nối thứ tự đa dạng (First, Next, Subsequently, Finally)', 'Không dùng I hoặc we và không nêu ý kiến'],
     letter: ['Mở thư và kết thư đúng giọng văn', 'Nêu lý do viết thư ở câu đầu', 'Đề cập đủ cả 3 gạch đầu dòng, mỗi ý có chi tiết', 'Không dùng viết tắt (thư trang trọng)', 'Câu kết nêu mong muốn hoặc hành động tiếp theo'],
     task2: ['Mở bài: paraphrase đề và nêu rõ quan điểm', 'Trả lời đủ mọi phần của đề', 'Mỗi thân bài một ý chính (Point), có giải thích và ví dụ cụ thể', 'Từ nối đa dạng, không lạm dụng Firstly, Secondly', 'Có câu phức, câu điều kiện, mệnh đề quan hệ chính xác', 'Collocation tự nhiên và không dùng từ thân mật', 'Kết bài nhắc lại quan điểm, không thêm ý mới']

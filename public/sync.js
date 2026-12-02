@@ -341,6 +341,8 @@
      wl.drills=wl.drills&&typeof wl.drills==='object'?wl.drills:{};
      const remoteWriting=rem.writing&&typeof rem.writing==='object'?rem.writing:{};
      for(const [id,when] of Object.entries(remoteWriting.lessonsDone||{})){if(id&&typeof when==='string'&&!wl.lessonsDone[id])wl.lessonsDone[id]=when}
+     wl.exercises=wl.exercises&&typeof wl.exercises==='object'?wl.exercises:{};
+     for(const [id,r] of Object.entries(remoteWriting.exercises||{})){if(!id||!r||typeof r!=='object')continue;const mine=wl.exercises[id];if(!mine||String(mine.last||'')<String(r.last||''))wl.exercises[id]={n:r.n|0,best:String(r.best||''),last:String(r.last||''),score:Number(r.score)||0}}
      for(const [id,r] of Object.entries(remoteWriting.drills||{})){if(!id||!r||typeof r!=='object')continue;const mine=wl.drills[id];if(!mine||String(mine.last||'')<String(r.last||''))wl.drills[id]={box:r.box|0,seen:r.seen|0,correct:r.correct|0,last:String(r.last||''),due:String(r.due||'')}}
      // Profile picture: the most recently changed one wins (a removal is a record with dataUrl null).
      const remoteAvatar=rem.profile&&rem.profile.avatar;
@@ -417,6 +419,7 @@
      profile:{avatar:(customAvatar&&(customAvatar.dataUrl===null||validAvatar(customAvatar)))?customAvatar:null},
      writing:{
       lessonsDone:Object.fromEntries(Object.entries((st.writing&&st.writing.lessonsDone)||{}).filter(([id,v])=>id&&typeof v==='string').slice(0,60)),
+      exercises:Object.fromEntries(Object.entries((st.writing&&st.writing.exercises)||{}).filter(([id,r])=>id&&r&&typeof r==='object').slice(0,120).map(([id,r])=>[id,{n:r.n|0,best:String(r.best||''),last:String(r.last||''),score:Number(r.score)||0}])),
       drills:Object.fromEntries(Object.entries((st.writing&&st.writing.drills)||{}).filter(([id,r])=>id&&r&&typeof r==='object').slice(0,300).map(([id,r])=>[id,{box:r.box|0,seen:r.seen|0,correct:r.correct|0,last:String(r.last||''),due:String(r.due||'')}]))
      },
      speakingUsed:Object.fromEntries(Object.entries(st.speakingUsed||{}).filter(([id,r])=>id&&r&&typeof r==='object').sort((a,b)=>String(b[1].updatedAt||'').localeCompare(String(a[1].updatedAt||''))).slice(0,1500))

@@ -3,6 +3,7 @@
   'use strict';
   const D = window.SpeakwiseWritingData;
   if (!D) return;
+  const PX = window.SpeakwiseWritingPractice || { exercises: [], types: {}, typeLessons: {}, levels: {}, check: () => ({ items: [], allOk: false, words: 0 }), stimulusText: () => '' };
 
   const app = () => window.SpeakwiseApp || {};
   const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -17,6 +18,7 @@
   const W = {
     tab: 'learn', task: 'all', lesson: null, drillSkill: 'all', session: null,
     pickTask: 1, pickKind: 'all', promptId: null, busy: false, result: null,
+    pxTask: 'all', pxType: 'all', pxLesson: null, exId: null, exResult: null, exBusy: false,
     attemptId: null, timer: { left: 0, running: false, id: null, promptId: null }
   };
 
@@ -29,6 +31,8 @@
     if (!Array.isArray(w.attempts)) w.attempts = [];
     if (!w.drafts || typeof w.drafts !== 'object') w.drafts = {};
     if (!w.checks || typeof w.checks !== 'object') w.checks = {};
+    if (!w.exercises || typeof w.exercises !== 'object') w.exercises = {};
+    if (!w.exAnswers || typeof w.exAnswers !== 'object') w.exAnswers = {};
     return w;
   }
   const persist = () => { try { app().save && app().save(); } catch (_) { /* ignore */ } };
@@ -109,6 +113,9 @@
   function processChart(chart) {
     return '<ol class="wl-process">' + chart.steps.map((s, i) => '<li><span>' + (i + 1) + '</span><p>' + esc(s) + '</p></li>').join('') + '</ol>';
   }
+  function mapChart(chart) {
+    return '<div class="wl-maps">' + chart.maps.map(m => '<div class="wl-map"><h4>' + esc(m.title) + '</h4><ul>' + m.features.map(f => '<li>' + esc(f) + '</li>').join('') + '</ul></div>').join('<span class="wl-map-arrow" aria-hidden="true">→</span>') + '</div>';
+  }
   function chartHtml(prompt) {
     const c = prompt.chart;
     if (!c) return '';
@@ -116,6 +123,7 @@
     if (c.type === 'pie') return '<figure class="wl-chart">' + pieChart(c) + '</figure>';
     if (c.type === 'table') return '<figure class="wl-chart">' + tableChart(c) + '</figure>';
     if (c.type === 'process') return '<figure class="wl-chart">' + processChart(c) + '</figure>';
+    if (c.type === 'map') return '<figure class="wl-chart">' + mapChart(c) + '</figure>';
     return '';
   }
   /* Plain-text description of the data. It is sent to the AI so that it can check the learner's accuracy. */
@@ -125,6 +133,7 @@
     if (c.type === 'line' || c.type === 'bar') return (c.yLabel || '') + '. Categories: ' + c.x.join(', ') + '. ' + c.series.map(s => s.name + ': ' + s.values.join(', ')).join('. ') + '.';
     if (c.type === 'pie') return c.charts.map(x => x.title + ': ' + x.slices.map(s => s[0] + ' ' + s[1] + '%').join(', ')).join('. ') + '.';
     if (c.type === 'table') return (c.unit ? c.unit + '. ' : '') + c.head.join(' | ') + '. ' + c.rows.map(r => r.join(' | ')).join('. ') + '.';
+    if (c.type === 'map') return 'Map changes. ' + c.maps.map(m => m.title + ': ' + m.features.join('; ')).join('. ') + '.';
     if (c.type === 'process') return 'Process steps: ' + c.steps.map((s, i) => (i + 1) + ') ' + s).join('; ') + '.';
     return '';
   }
@@ -146,7 +155,7 @@
     const lens = sentences.map(countWords);
     const avgLen = lens.length ? lens.reduce((a, b) => a + b, 0) / lens.length : 0;
     const task = prompt.task, min = prompt.minWords || (task === 1 ? 150 : 250);
-    const isLetter = prompt.kind === 'letter', isProcess = prompt.kind === 'process';
+    const isLetter = prompt.kind === 'letter', isProcess = prompt.kind === 'process', isMap = prompt.kind === 'map';
 
     // length
     if (words < min) add('bad', 'Chưa đủ số từ', 'Bài có ' + words + ' từ, cần tối thiểu ' + min + ' từ. Thiếu từ sẽ bị trừ điểm Task ' + (task === 1 ? 'Achievement' : 'Response') + '.', 'ta');
@@ -184,7 +193,12 @@
       else add('bad', 'Chưa thấy overview', 'Không thấy cụm như Overall, In general, It is clear that. Thiếu overview thường khiến Task Achievement bị giới hạn khoảng band 5.', 'ta');
       if (/\b(i think|in my opinion|i believe|i feel|i would say|i suggest|i recommend)\b/i.test(t)) add('bad', 'Có ý kiến cá nhân', 'Task 1 chỉ mô tả dữ liệu, không nêu ý kiến.', 'ta');
       if (!isProcess && /\b(because|due to|owing to|as a result of|this is because|the reason)\b/i.test(t)) add('warn', 'Có vẻ đang giải thích nguyên nhân', 'Task 1 không cần giải thích vì sao số liệu thay đổi, trừ khi đề cung cấp thông tin đó.', 'ta');
-      if (isProcess) {
+      if (isMap) {
+        const passive = (t.match(/\b(was|were|had been)\s+\w+(ed|en|t)\b/gi) || []).length;
+        const place = (lower.match(/\b(north|south|east|west|centre|center|beside|next to|adjacent|near|opposite|in the middle|corner)\b/g) || []).length;
+        add(passive >= 3 ? 'ok' : 'warn', 'Câu bị động quá khứ', 'Có khoảng ' + passive + ' cấu trúc bị động quá khứ (was replaced, was built...). Nên dùng để mô tả thay đổi.', 'gra');
+        add(place >= 3 ? 'ok' : 'warn', 'Từ chỉ vị trí', 'Có ' + place + ' từ chỉ vị trí (north, beside, in the centre...). Hãy nói rõ thay đổi diễn ra ở đâu.', 'lr');
+      } else if (isProcess) {
         const passive = (t.match(/\b(is|are|was|were|be|been|being)\s+\w+(ed|en)\b/gi) || []).length;
         const seq = (lower.match(/\b(first|firstly|then|next|after that|subsequently|following this|once|finally|afterwards|before)\b/g) || []).length;
         add(passive >= 3 ? 'ok' : 'warn', 'Câu bị động', 'Có khoảng ' + passive + ' cấu trúc bị động. Mô tả quy trình nên dùng present simple passive.', 'gra');
@@ -279,11 +293,13 @@
   function lessonView(l) {
     const done = !!wdata().lessonsDone[l.id], skills = LESSON_SKILLS[l.id] || [];
     const related = skills.length ? D.drills.filter(d => skills.includes(d.skill)).length : 0;
+    const practice = exerciseCountForLesson(l.id);
     return '<article class="wl-lesson"><button type="button" class="wl-back" data-wl="backLessons">← Tất cả bài học</button>' +
       '<header><div class="wl-lesson-meta">' + chip('task' + l.task, TASK_LABEL[l.task]) + chip('', l.minutes + ' phút đọc') + (done ? chip('done', 'Đã học') : '') + '</div><h2>' + esc(l.title) + '</h2><p>' + esc(l.summary) + '</p></header>' +
       l.blocks.map(blockHtml).join('') +
       '<footer class="wl-lesson-foot"><button type="button" class="btn ' + (done ? 'btn-muted' : 'btn-primary') + '" data-wl="doneLesson" data-id="' + esc(l.id) + '">' + (done ? 'Bỏ đánh dấu đã học' : 'Đánh dấu đã học') + '</button>' +
-      (related ? '<button type="button" class="btn btn-light-green" data-wl="lessonDrill" data-id="' + esc(l.id) + '">Luyện ' + related + ' câu liên quan</button>' : '') + '</footer></article>';
+      (related ? '<button type="button" class="btn btn-light-green" data-wl="lessonDrill" data-id="' + esc(l.id) + '">Luyện ' + related + ' câu trắc nghiệm</button>' : '') +
+      (practice ? '<button type="button" class="btn btn-primary" data-wl="lessonPractice" data-id="' + esc(l.id) + '">Thực hành viết (' + practice + ' bài)</button>' : '') + '</footer></article>';
   }
   function learnView() {
     if (W.lesson) { const l = D.lessons.find(x => x.id === W.lesson); if (l) return lessonView(l); W.lesson = null; }
@@ -372,6 +388,7 @@
     if (p.task === 2) return D.checklists.task2;
     if (p.kind === 'letter') return D.checklists.letter;
     if (p.kind === 'process') return D.checklists.process;
+    if (p.kind === 'map') return D.checklists.map;
     return D.checklists.academic;
   }
   function editorView(p) {
@@ -448,10 +465,91 @@
         : '<div class="wl-empty"><p>Chưa có bài nào. Hãy viết một bài trong tab Viết bài và nhận phản hồi AI.</p></div>');
   }
 
+  /* ---------- rendering: guided short-writing practice ---------- */
+  const VERDICT = { excellent: { label: 'Rất tốt', rank: 3 }, good: { label: 'Đạt', rank: 2 }, needs_work: { label: 'Cần cải thiện', rank: 1 } };
+  const exTaskOk = ex => W.pxTask === 'all' || ex.task === W.pxTask;
+  const exLessonOk = ex => !W.pxLesson || (PX.typeLessons[ex.type] || []).includes(W.pxLesson);
+  const filteredExercises = () => PX.exercises.filter(ex => exTaskOk(ex) && exLessonOk(ex) && (W.pxType === 'all' || ex.type === W.pxType));
+  const exerciseCountForLesson = id => PX.exercises.filter(ex => (PX.typeLessons[ex.type] || []).includes(id)).length;
+  const levelDots = n => '<span class="wl-dots" title="' + esc(PX.levels[n] || '') + '">' + [1, 2, 3].map(i => '<i class="' + (i <= n ? 'on' : '') + '"></i>').join('') + '</span>';
+
+  function stimulusHtml(st) {
+    if (!st) return '';
+    if (st.text) return '<blockquote class="wl-quote">' + esc(st.text) + '</blockquote>';
+    if (st.table) return '<div class="wl-table-wrap"><table class="wl-table"><thead><tr>' + st.table.head.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+      st.table.rows.map(r => '<tr>' + r.map((c, i) => (i ? '<td>' : '<th scope="row">') + esc(c) + (i ? '</td>' : '</th>')).join('') + '</tr>').join('') + '</tbody></table></div>' + (st.table.unit ? '<p class="wl-unit">Đơn vị: ' + esc(st.table.unit) + '</p>' : '');
+    if (st.steps) return '<ol class="wl-process">' + st.steps.map((x, i) => '<li><span>' + (i + 1) + '</span><p>' + esc(x) + '</p></li>').join('') + '</ol>';
+    if (st.points) return '<ul class="wl-list wl-points">' + st.points.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>';
+    return '';
+  }
+  function practiceList() {
+    const w = wdata(), all = PX.exercises, list = filteredExercises();
+    const done = all.filter(ex => ((w.exercises[ex.id] || {}).best || '') && VERDICT[w.exercises[ex.id].best] && VERDICT[w.exercises[ex.id].best].rank >= 2).length;
+    const typeCounts = {}; all.filter(ex => exTaskOk(ex) && exLessonOk(ex)).forEach(ex => { typeCounts[ex.type] = (typeCounts[ex.type] || 0) + 1; });
+    const lessonName = W.pxLesson ? (D.lessons.find(l => l.id === W.pxLesson) || {}).title : '';
+    const groups = Object.keys(PX.types).map(t => ({ t, items: list.filter(ex => ex.type === t) })).filter(g => g.items.length);
+    return '<div class="wl-intro"><div><h2>Thực hành viết ngắn</h2><p>Mỗi bài là một đề viết thực tế cho một kỹ thuật cụ thể: paraphrase, overview, mô tả xu hướng, thesis, đoạn PEEL, sửa lỗi, văn phong trang trọng... Bạn tự viết, kiểm tra yêu cầu ngay, rồi nhận nhận xét và các phương án sửa từ AI.</p></div>' +
+      '<div class="wl-progress"><strong>' + done + '/' + all.length + '</strong><span>bài đạt trở lên</span><i><b style="width:' + Math.round(done / Math.max(1, all.length) * 100) + '%"></b></i></div></div>' +
+      taskFilterBarFor('pxTask', W.pxTask) +
+      '<div class="wl-drill-start"><label>Dạng bài<select data-wl-change="pxType"><option value="all">Tất cả dạng bài (' + Object.values(typeCounts).reduce((a, b) => a + b, 0) + ')</option>' +
+      Object.entries(PX.types).filter(([k]) => typeCounts[k]).map(([k, v]) => '<option value="' + k + '"' + (W.pxType === k ? ' selected' : '') + '>' + esc(v.label) + ' (' + typeCounts[k] + ')</option>').join('') + '</select></label>' +
+      (W.pxLesson ? '<button type="button" class="btn btn-muted" data-wl="pxLessonClear">Bỏ lọc bài học: ' + esc(lessonName || W.pxLesson) + '</button>' : '') + '<small>' + list.length + ' bài phù hợp bộ lọc.</small></div>' +
+      (groups.length ? groups.map(g => '<section class="wl-group"><h3>' + esc(PX.types[g.t].label) + ' <small class="wl-group-tip">' + esc(PX.types[g.t].tip) + '</small></h3><div class="wl-cards">' + g.items.map(ex => {
+        const rec = w.exercises[ex.id] || {}, v = VERDICT[rec.best];
+        return '<button type="button" class="wl-card" data-wl="openEx" data-id="' + esc(ex.id) + '"><div class="wl-card-top">' + chip('task' + ex.task, ex.task ? 'Task ' + ex.task : 'Chung') + levelDots(ex.level) + '</div><strong>' + esc(ex.title) + '</strong><p>' + esc(ex.ask) + '</p><small>' + ex.words[0] + ' đến ' + ex.words[1] + ' từ' + (v ? ' · ' + v.label : '') + '</small>' + (v && v.rank >= 2 ? '<span class="wl-check" aria-label="Đã đạt">✓</span>' : '') + '</button>';
+      }).join('') + '</div></section>').join('') : '<div class="wl-empty"><p>Không có bài nào phù hợp bộ lọc.</p></div>');
+  }
+  function taskFilterBarFor(action, current) {
+    return '<div class="wl-filter" role="group" aria-label="Lọc theo task">' + [['all', 'Tất cả'], [1, 'Task 1'], [2, 'Task 2']].map(([v, label]) =>
+      '<button type="button" class="' + (current === v ? 'active' : '') + '" data-wl="' + action + '" data-task="' + v + '">' + label + '</button>').join('') + '</div>';
+  }
+  function exerciseView(ex) {
+    const w = wdata(), draft = w.exAnswers[ex.id] || '', words = countWords(draft), res = W.exResult && W.exResult.id === ex.id ? W.exResult : null;
+    const list = filteredExercises(), idx = list.findIndex(x => x.id === ex.id), next = idx >= 0 && idx < list.length - 1 ? list[idx + 1] : null;
+    const lessonId = (PX.typeLessons[ex.type] || [])[0];
+    return '<div class="wl-editor"><button type="button" class="wl-back" data-wl="backEx">← Danh sách bài thực hành</button>' +
+      '<div class="wl-lesson-meta">' + chip('task' + ex.task, ex.task ? 'Task ' + ex.task : 'Chung') + chip('', PX.types[ex.type].label) + chip('', PX.levels[ex.level] || '') + '</div>' +
+      '<h2>' + esc(ex.title) + '</h2><div class="wl-prompt"><p>' + esc(ex.ask) + '</p></div>' + stimulusHtml(ex.stim) +
+      '<div class="wl-reqs"><h4>Yêu cầu của bài</h4><ul class="wl-list">' + ex.reqs.map(r => '<li>' + esc(r) + '</li>').join('') + '</ul></div>' +
+      '<details class="wl-hints"><summary>Gợi ý kỹ thuật</summary><p class="wl-p">' + esc(ex.hint) + '</p>' + (lessonId ? '<button type="button" class="btn btn-muted" data-wl="exLesson" data-id="' + esc(lessonId) + '">Xem bài học liên quan</button>' : '') + '</details>' +
+      '<div class="wl-write-bar"><div class="wl-count"><span><b id="wlExCount">' + words + '</b> từ (yêu cầu ' + ex.words[0] + ' đến ' + ex.words[1] + ')</span><i><b id="wlExMeter" style="width:' + Math.min(100, Math.round(words / ex.words[1] * 100)) + '%"></b></i></div></div>' +
+      '<textarea id="wlExText" class="wl-text wl-text-short" rows="7" maxlength="1900" spellcheck="true" placeholder="Viết câu trả lời của bạn bằng tiếng Anh...">' + esc(draft) + '</textarea>' +
+      '<div class="wl-actions"><button type="button" class="btn btn-light-green" data-wl="exQuick">Kiểm tra yêu cầu</button><button type="button" class="btn btn-primary" data-wl="exAi"' + (W.exBusy ? ' disabled' : '') + '>' + (W.exBusy ? 'AI đang chấm bài…' : 'Nhận phản hồi từ AI') + '</button><button type="button" class="btn btn-muted" data-wl="exModel">' + (res && res.showModel ? 'Ẩn đáp án gợi ý' : 'Xem đáp án gợi ý') + '</button><button type="button" class="btn btn-muted" data-wl="exClear">Xóa bài viết</button></div>' +
+      '<div id="wlExResult">' + (res ? exResultHtml(ex, res) : '') + '</div>' +
+      '<div class="wl-lesson-foot"><button type="button" class="btn btn-muted" data-wl="backEx">Về danh sách</button>' + (next ? '<button type="button" class="btn btn-primary" data-wl="nextEx" data-id="' + esc(next.id) + '">Bài tiếp theo</button>' : '') + '</div></div>';
+  }
+  function exOfflineHtml(o) {
+    return '<section class="wl-result-block"><h3>Kiểm tra yêu cầu</h3><ul class="wl-checks">' + o.items.map(i => '<li class="' + (i.ok ? 'ok' : 'bad') + '"><i>' + (i.ok ? '✓' : '✕') + '</i><div><b>' + esc(i.label) + '</b></div></li>').join('') + '</ul>' +
+      '<p class="wl-disclaimer">' + (o.allOk ? 'Bạn đã đáp ứng các yêu cầu cơ bản. Hãy nhận phản hồi AI để kiểm tra độ chính xác và tự nhiên.' : 'Một số yêu cầu chưa đạt. Hãy sửa rồi kiểm tra lại. Đây chỉ là kiểm tra bằng quy tắc đơn giản, có thể không bao quát mọi cách viết đúng.') + '</p></section>';
+  }
+  function exAiHtml(ai) {
+    const v = VERDICT[ai.verdict] || VERDICT.good;
+    const list = (items, fn) => (items && items.length ? '<ul class="wl-list">' + items.map(fn).join('') + '</ul>' : '');
+    return '<section class="wl-result-block ai"><div class="wl-verdict ' + esc(ai.verdict) + '"><strong>' + esc(v.label) + '</strong>' + (Number.isFinite(ai.score) ? '<span>' + ai.score + '/10</span>' : '') + '</div>' +
+      (ai.summary ? '<p class="wl-p">' + esc(ai.summary) + '</p>' : '') +
+      (ai.requirementChecks && ai.requirementChecks.length ? '<h4>Đối chiếu với yêu cầu</h4><ul class="wl-checks">' + ai.requirementChecks.map(x => '<li class="' + (x.met ? 'ok' : 'bad') + '"><i>' + (x.met ? '✓' : '✕') + '</i><div><b>' + esc(x.requirement) + '</b>' + (x.comment ? '<p>' + esc(x.comment) + '</p>' : '') + '</div></li>').join('') + '</ul>' : '') +
+      (ai.strengths && ai.strengths.length ? '<h4>Điểm tốt</h4>' + list(ai.strengths, x => '<li>' + esc(x) + '</li>') : '') +
+      (ai.issues && ai.issues.length ? '<h4>Cần cải thiện</h4><div class="wl-prios">' + ai.issues.map(x => '<div><div>' + chip('crit', ({ grammar: 'Ngữ pháp', vocabulary: 'Từ vựng', cohesion: 'Liên kết', task: 'Yêu cầu bài', accuracy: 'Độ chính xác' })[x.type] || x.type) + '</div><b>' + esc(x.problem) + '</b><p>' + esc(x.fix) + '</p></div>').join('') + '</div>' : '') +
+      (ai.corrections && ai.corrections.length ? '<h4>Sửa từng chỗ</h4><div class="wl-corrections">' + ai.corrections.map(x => '<div><del>' + esc(x.original) + '</del><strong>' + esc(x.improved) + '</strong><small>' + esc(x.reason) + '</small></div>').join('') + '</div>' : '') +
+      (ai.improved ? '<h4>Bản của bạn sau khi sửa lỗi</h4><div class="wl-ex"><div><span>Giữ nguyên ý của bạn</span><p>' + esc(ai.improved).replace(/\n/g, '<br>') + '</p></div></div><button type="button" class="btn btn-muted wl-use" data-wl="useText" data-src="improved">Chép vào ô viết để chỉnh tiếp</button>' : '') +
+      (ai.alternatives && ai.alternatives.length ? '<h4>Các phương án sửa</h4><div class="wl-alts">' + ai.alternatives.map((a, i) => '<div class="wl-alt"><span>' + esc(a.label) + '</span><p>' + esc(a.text).replace(/\n/g, '<br>') + '</p>' + (a.note ? '<small>' + esc(a.note) + '</small>' : '') + '<button type="button" class="btn btn-muted wl-use" data-wl="useText" data-src="alt' + i + '">Chép vào ô viết</button></div>').join('') + '</div>' : '') +
+      (ai.tip ? '<div class="wl-note tip"><b>Mẹo</b><p>' + esc(ai.tip) + '</p></div>' : '') + '</section>';
+  }
+  function exResultHtml(ex, res) {
+    return (res.offline ? exOfflineHtml(res.offline) : '') + (res.ai ? exAiHtml(res.ai) : '') +
+      (res.showModel ? '<section class="wl-result-block"><h3>Đáp án gợi ý</h3><div class="wl-ex"><div><span>Một cách viết tốt</span><p>' + esc(ex.model).replace(/\n/g, '<br>') + '</p></div></div><p class="wl-disclaimer">Đây chỉ là một đáp án tham khảo. Nhiều cách viết khác cũng đúng.</p></section>' : '') +
+      (res.error ? '<div class="wl-error" role="alert">' + esc(res.error) + '</div>' : '');
+  }
+  function practiceView() {
+    const ex = W.exId ? PX.exercises.find(x => x.id === W.exId) : null;
+    if (!ex) { W.exId = null; return practiceList(); }
+    return exerciseView(ex);
+  }
+
   /* ---------- page ---------- */
   function page() {
-    const tabs = [['learn', 'Kỹ thuật'], ['drill', 'Luyện nhớ'], ['write', 'Viết bài'], ['history', 'Bài đã viết']];
-    const body = W.tab === 'learn' ? learnView() : W.tab === 'drill' ? drillView() : W.tab === 'write' ? writeView() : historyView();
+    const tabs = [['learn', 'Kỹ thuật'], ['drill', 'Luyện nhớ'], ['practice', 'Thực hành'], ['write', 'Viết bài'], ['history', 'Bài đã viết']];
+    const body = W.tab === 'learn' ? learnView() : W.tab === 'drill' ? drillView() : W.tab === 'practice' ? practiceView() : W.tab === 'write' ? writeView() : historyView();
     return '<section class="wl"><nav class="wl-tabs" role="tablist" aria-label="Writing Lab">' + tabs.map(([k, l]) => '<button type="button" role="tab" aria-selected="' + (W.tab === k) + '" class="' + (W.tab === k ? 'active' : '') + '" data-wl="tab" data-tab="' + k + '">' + l + '</button>').join('') + '</nav><div class="wl-body">' + body + '</div></section>';
   }
 
@@ -547,13 +645,51 @@
     if (isActive()) { redraw(); const r = $('#wlResult'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   }
 
+  /* ---------- practice exercises: AI feedback and progress ---------- */
+  async function postWorker(path, body) {
+    const token = window.SpeakwiseSync && window.SpeakwiseSync.getAccessToken ? await window.SpeakwiseSync.getAccessToken() : '';
+    if (!token) throw new Error('Hãy đăng nhập SpeakWise để nhận phản hồi AI.');
+    const base = workerBase();
+    if (!base) throw new Error('Không tìm thấy Cloudflare Worker.');
+    const response = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error((data.error || 'Worker request failed') + (data.detail ? ': ' + data.detail : ''));
+    return data;
+  }
+  const askExerciseAi = (ex, text) => postWorker('/writing/exercise-feedback', { type: PX.types[ex.type].label, task: ex.task, level: ex.level, ask: ex.ask, stimulus: PX.stimulusText(ex), requirements: ex.reqs, reference: ex.model, answer: text });
+  const exText = () => { const t = $('#wlExText'); return t ? t.value : ''; };
+  const saveExAnswer = () => { if (!W.exId) return; wdata().exAnswers[W.exId] = exText(); persist(); };
+  function recordExercise(ex, ai) {
+    const w = wdata(), old = w.exercises[ex.id] || {};
+    const best = (VERDICT[ai.verdict] && (!VERDICT[old.best] || VERDICT[ai.verdict].rank > VERDICT[old.best].rank)) ? ai.verdict : (old.best || ai.verdict);
+    w.exercises[ex.id] = { n: (old.n || 0) + 1, best, last: new Date().toISOString(), score: Number.isFinite(ai.score) ? ai.score : (old.score || 0) };
+    persist();
+  }
+  async function runExerciseAi() {
+    const ex = PX.exercises.find(x => x.id === W.exId); if (!ex || W.exBusy) return;
+    const text = exText().trim();
+    saveExAnswer();
+    const offline = PX.check(ex, text);
+    if (countWords(text) < 3) { W.exResult = { id: ex.id, error: 'Hãy viết câu trả lời trước khi nhận phản hồi.' }; redraw(); return; }
+    W.exBusy = true; W.exResult = { id: ex.id, offline, ai: null }; redraw();
+    try {
+      const ai = await askExerciseAi(ex, text);
+      W.exResult = { id: ex.id, offline, ai };
+      recordExercise(ex, ai);
+    } catch (err) {
+      W.exResult = { id: ex.id, offline, error: 'Không nhận được phản hồi AI: ' + (err && err.message ? err.message : err) };
+    }
+    W.exBusy = false;
+    if (isActive()) { redraw(); const r = $('#wlExResult'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  }
+
   document.addEventListener('click', e => {
     const el = e.target.closest ? e.target.closest('[data-wl]') : null;
     if (!el || !isActive()) return;
     const a = el.dataset.wl, id = el.dataset.id;
     const w = wdata();
     switch (a) {
-      case 'tab': if (W.tab === 'write' && el.dataset.tab !== 'write') { saveDraft(); stopTimer(); } W.tab = el.dataset.tab; redraw(); toTop(); break;
+      case 'tab': if (W.tab === 'write' && el.dataset.tab !== 'write') { saveDraft(); stopTimer(); } if (W.tab === 'practice' && el.dataset.tab !== 'practice') saveExAnswer(); W.tab = el.dataset.tab; redraw(); toTop(); break;
       case 'task': W.task = el.dataset.task === 'all' ? 'all' : Number(el.dataset.task); redraw(); break;
       case 'openLesson': W.lesson = id; redraw(); toTop(); break;
       case 'backLessons': W.lesson = null; redraw(); toTop(); break;
@@ -588,6 +724,35 @@
       case 'backHistory': W.attemptId = null; redraw(); toTop(); break;
       case 'delAttempt': if (window.confirm('Xóa bài viết này khỏi thiết bị?')) { w.attempts = w.attempts.filter(x => x.id !== id); W.attemptId = null; persist(); redraw(); } break;
       case 'rewrite': { const at = w.attempts.find(x => x.id === id); if (!at) break; w.drafts[at.promptId] = at.text; persist(); W.tab = 'write'; W.promptId = at.promptId; W.result = null; W.attemptId = null; const p = findPrompt(at.promptId); if (p) { W.timer.promptId = p.id; W.timer.left = p.minutes * 60; } redraw(); toTop(); break; }
+      case 'pxTask': W.pxTask = el.dataset.task === 'all' ? 'all' : Number(el.dataset.task); W.pxType = 'all'; redraw(); break;
+      case 'pxLessonClear': W.pxLesson = null; redraw(); break;
+      case 'lessonPractice': W.pxLesson = id; W.pxType = 'all'; W.pxTask = 'all'; W.tab = 'practice'; W.lesson = null; W.exId = null; W.exResult = null; redraw(); toTop(); break;
+      case 'exLesson': W.tab = 'learn'; W.lesson = id; saveExAnswer(); redraw(); toTop(); break;
+      case 'openEx': W.exId = id; W.exResult = null; redraw(); toTop(); break;
+      case 'backEx': saveExAnswer(); W.exId = null; W.exResult = null; redraw(); toTop(); break;
+      case 'nextEx': saveExAnswer(); W.exId = id; W.exResult = null; redraw(); toTop(); break;
+      case 'exQuick': {
+        const ex = PX.exercises.find(x => x.id === W.exId); if (!ex) break;
+        const text = exText().trim(); saveExAnswer();
+        W.exResult = countWords(text) < 2 ? { id: ex.id, error: 'Hãy viết câu trả lời trước khi kiểm tra.' } : { id: ex.id, offline: PX.check(ex, text), ai: (W.exResult && W.exResult.id === ex.id) ? W.exResult.ai : null, showModel: !!(W.exResult && W.exResult.id === ex.id && W.exResult.showModel) };
+        redraw(); const r = $('#wlExResult'); if (r && r.scrollIntoView) r.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
+      }
+      case 'exAi': runExerciseAi(); break;
+      case 'exModel': {
+        const ex = PX.exercises.find(x => x.id === W.exId); if (!ex) break;
+        const had = W.exResult && W.exResult.id === ex.id ? W.exResult : null;
+        if (!(had && had.showModel) && !exText().trim() && !window.confirm('Bạn nên thử viết trước để học hiệu quả hơn. Vẫn xem đáp án gợi ý?')) break;
+        saveExAnswer();
+        W.exResult = { ...(had || { id: ex.id }), id: ex.id, showModel: !(had && had.showModel) };
+        redraw(); break;
+      }
+      case 'exClear': if (window.confirm('Xóa bài viết hiện tại?')) { wdata().exAnswers[W.exId] = ''; W.exResult = null; persist(); redraw(); } break;
+      case 'useText': {
+        const src = el.dataset.src, ai = W.exResult && W.exResult.ai; if (!ai || !W.exId) break;
+        const text = src === 'improved' ? ai.improved : (ai.alternatives && ai.alternatives[Number(src.replace('alt', ''))] || {}).text;
+        if (!text) break;
+        wdata().exAnswers[W.exId] = text; persist(); W.exResult = { ...W.exResult, offline: null }; redraw(); toTop(); break;
+      }
       default: break;
     }
   });
@@ -596,6 +761,7 @@
     const el = e.target.closest ? e.target.closest('[data-wl-change]') : null;
     if (!el || !isActive()) return;
     if (el.dataset.wlChange === 'drillSkill') { W.drillSkill = el.value; redraw(); }
+    else if (el.dataset.wlChange === 'pxType') { W.pxType = el.value; redraw(); }
     else if (el.dataset.wlChange === 'check') {
       const w = wdata(); const arr = w.checks[W.promptId] || []; arr[Number(el.dataset.i)] = el.checked; w.checks[W.promptId] = arr; persist();
     }
@@ -604,6 +770,14 @@
   let draftTimer = null;
   document.addEventListener('input', e => {
     const t = e.target;
+    if (t && t.id === 'wlExText' && isActive()) {
+      const ex = PX.exercises.find(x => x.id === W.exId); if (!ex) return;
+      const words = countWords(t.value), c = $('#wlExCount'), m = $('#wlExMeter');
+      if (c) c.textContent = String(words);
+      if (m) m.style.width = Math.min(100, Math.round(words / ex.words[1] * 100)) + '%';
+      clearTimeout(draftTimer); draftTimer = setTimeout(saveExAnswer, 600);
+      return;
+    }
     if (!t || t.id !== 'wlText' || !isActive()) return;
     const p = findPrompt(W.promptId); if (!p) return;
     const words = countWords(t.value);
@@ -619,7 +793,7 @@
     paintTimer();
     if (!W.timer.running && W.timer.id) { clearInterval(W.timer.id); W.timer.id = null; }
   }
-  function leave() { saveDraft(); stopTimer(); }
+  function leave() { saveDraft(); saveExAnswer(); stopTimer(); }
 
   window.SpeakwiseWriting = { page, afterRender, leave, analyze };
 })();

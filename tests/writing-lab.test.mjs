@@ -6,13 +6,16 @@ const indexHtml = await readFile(new URL('../public/index.html', import.meta.url
 const voiceJs = await readFile(new URL('../public/speaking-voice.js', import.meta.url), 'utf8');
 const syncJs = await readFile(new URL('../public/sync.js', import.meta.url), 'utf8');
 const contentSrc = await readFile(new URL('../public/writing-content.js', import.meta.url), 'utf8');
+const practiceSrc = await readFile(new URL('../public/writing-practice.js', import.meta.url), 'utf8');
 const labSrc = await readFile(new URL('../public/writing-lab.js', import.meta.url), 'utf8');
 const wrangler = await readFile(new URL('../wrangler.toml', import.meta.url), 'utf8');
 
 const win = {};
 new Function('window', contentSrc)(win);
+new Function('window', practiceSrc)(win);
+const PX = win.SpeakwiseWritingPractice;
 const D = win.SpeakwiseWritingData;
-const labWin = { SpeakwiseWritingData: D };
+const labWin = { SpeakwiseWritingData: D, SpeakwiseWritingPractice: PX };
 const noop = () => {};
 new Function('window', 'document', 'location', 'localStorage', labSrc)(labWin, { addEventListener: noop, querySelector: () => null, getElementById: () => null }, { origin: 'https://x.example', protocol: 'https:', hostname: 'x.example' }, { getItem: () => null });
 const { analyze } = labWin.SpeakwiseWriting;
@@ -20,8 +23,8 @@ const { analyze } = labWin.SpeakwiseWriting;
 test('Writing Lab content is complete and internally consistent', () => {
   assert.ok(D.lessons.length >= 18);
   assert.ok(D.drills.length >= 60);
-  assert.equal(D.task1.length, 8);
-  assert.equal(D.task2.length, 12);
+  assert.equal(D.task1.length, 9);
+  assert.equal(D.task2.length, 17);
   const ids = new Set();
   for (const d of D.drills) {
     assert.ok(!ids.has(d.id), 'duplicate drill ' + d.id); ids.add(d.id);
@@ -37,7 +40,7 @@ test('Writing Lab content is complete and internally consistent', () => {
     for (const b of l.blocks) if (b.t === 'table') for (const r of b.rows) assert.equal(r.length, b.head.length, l.id + ' table row width');
   }
   const kinds = new Set(D.task1.map(p => p.kind));
-  for (const k of ['line', 'bar', 'pie', 'table', 'process', 'letter']) assert.ok(kinds.has(k), 'Task 1 kind ' + k);
+  for (const k of ['line', 'bar', 'pie', 'table', 'process', 'map', 'letter']) assert.ok(kinds.has(k), 'Task 1 kind ' + k);
   const types = new Set(D.task2.map(p => p.type));
   for (const k of Object.keys(D.task2Types)) assert.ok(types.has(k), 'Task 2 type ' + k);
   for (const p of D.task1.filter(x => x.chart)) assert.ok(p.chart.type, p.id);
@@ -101,7 +104,7 @@ test('Writing Lab is wired into navigation, routing, rendering and storage', () 
   assert.match(indexHtml, /window\.SpeakwiseWriting\.afterRender\(\)/);
   assert.match(indexHtml, /window\.SpeakwiseApp=\{store:/);
   assert.match(indexHtml, /writing:\(saved\.writing&&typeof saved\.writing==='object'/);
-  assert.match(indexHtml, /<script src="writing-content\.js\?v=1"><\/script>\s*<script src="writing-lab\.js\?v=1"><\/script>/);
+  assert.match(indexHtml, /<script src="writing-content\.js\?v=1"><\/script>\s*<script src="writing-practice\.js\?v=1"><\/script>\s*<script src="writing-lab\.js\?v=2"><\/script>/);
   assert.match(indexHtml, /\.sw-mobile-nav\{grid-template-columns:repeat\(5/);
 });
 
@@ -138,4 +141,72 @@ test('spaced repetition: wrong answers return the same day, right answers go to 
   assert.match(labSrc, /const BOX_DAYS = \[0, 1, 3, 7, 14\]/);
   assert.match(labSrc, /else r\.box = 0;/);
   assert.match(labSrc, /r\.box = Math\.min\(BOX_DAYS\.length - 1, \(r\.box \|\| 0\) \+ 1\)/);
+});
+
+test('practice exercises: complete, unique, linked to lessons, and every model answer passes its own rules', () => {
+  const X = PX.exercises;
+  assert.ok(X.length >= 60);
+  const types = new Set(X.map(e => e.type));
+  assert.equal(types.size, Object.keys(PX.types).length, 'every exercise type has at least one exercise');
+  const lessonIds = new Set(D.lessons.map(l => l.id));
+  for (const [type, lessons] of Object.entries(PX.typeLessons)) { assert.ok(PX.types[type], type); for (const id of lessons) assert.ok(lessonIds.has(id), type + ' -> ' + id); }
+  const ids = new Set();
+  for (const ex of X) {
+    assert.ok(!ids.has(ex.id), 'duplicate ' + ex.id); ids.add(ex.id);
+    assert.ok(PX.types[ex.type] && PX.levels[ex.level] && [0, 1, 2].includes(ex.task), ex.id);
+    assert.ok(ex.title && ex.ask && ex.hint && ex.model && ex.reqs.length >= 2 && ex.rules.length >= 2, ex.id + ' fields');
+    assert.ok(Array.isArray(ex.words) && ex.words[0] < ex.words[1], ex.id + ' word range');
+    for (const rule of ex.rules) { assert.ok(rule.l, ex.id + ' rule label'); if (rule.re) assert.doesNotThrow(() => new RegExp(rule.re, rule.f || 'i'), ex.id + ' ' + rule.l); }
+    const res = PX.check(ex, ex.model);
+    assert.ok(res.allOk, ex.id + ' model fails: ' + res.items.filter(i => !i.ok).map(i => i.label).join(' | '));
+  }
+});
+
+test('practice checks reject untouched or copied text and accept other valid answers', () => {
+  const get = id => PX.exercises.find(e => e.id === id);
+  for (const ex of PX.exercises.filter(e => ['transform', 'combine', 'cohesion', 'correct', 'formal', 'hedging'].includes(e.type))) {
+    assert.equal(PX.check(ex, PX.stimulusText(ex)).allOk, false, ex.id + ' must not pass when the given text is returned unchanged');
+  }
+  assert.equal(PX.check(get('p01'), get('p01').stim.text).allOk, false, 'copying the question fails');
+  assert.ok(PX.check(get('p01'), 'The line chart illustrates how the share of households with internet access changed in three countries from 2000 until 2020.').allOk);
+  assert.ok(PX.check(get('p09'), 'In general, all three countries saw a rise in internet access, while Country C was the highest at first but the slowest to grow.').allOk);
+  assert.ok(PX.check(get('p41'), 'Were governments to invest more in rail, fewer people would drive.').allOk);
+  assert.ok(PX.check(get('p42'), 'In spite of the high cost, many families choose private schools.').allOk);
+  assert.equal(PX.check(get('p09'), 'Overall, in 2000 A had 10, in 2010 it had 45, in 2020 it had 88 and B went from 5 to 80.').allOk, false, 'too many numbers in an overview');
+  assert.equal(PX.check(get('p42'), 'Despite of the high cost, many families choose private schools.').allOk, false);
+});
+
+test('Practice tab is wired: tab, lesson links, AI call, progress and sync', () => {
+  assert.match(labSrc, /\['practice', 'Thực hành'\]/);
+  assert.match(labSrc, /W\.tab === 'practice' \? practiceView\(\)/);
+  assert.match(labSrc, /\/writing\/exercise-feedback/);
+  assert.match(labSrc, /data-wl=\\"lessonPractice\\"|data-wl="lessonPractice"|lessonPractice/);
+  assert.match(labSrc, /requirements: ex\.reqs, reference: ex\.model, answer: text/);
+  assert.match(labSrc, /w\.exercises\[ex\.id\] = \{ n: /);
+  assert.match(syncJs, /exercises:Object\.fromEntries/);
+  assert.match(syncJs, /remoteWriting\.exercises/);
+  const pushed = syncJs.slice(syncJs.indexOf('writing:{'), syncJs.indexOf('speakingUsed:Object.fromEntries'));
+  assert.ok(!/exAnswers/.test(pushed), 'the learner\'s written answers stay on the device');
+  assert.match(wrangler, /"\/writing\/exercise-feedback"/);
+});
+
+test('Task 1 map prompts are drawn from before/after data and get map-specific checks', () => {
+  const map = D.task1.find(p => p.kind === 'map');
+  assert.ok(map && map.chart.type === 'map' && map.chart.maps.length === 2);
+  for (const m of map.chart.maps) assert.ok(m.title && m.features.length >= 3);
+  assert.ok(D.checklists.map.length >= 4);
+  assert.match(labSrc, /function mapChart\(chart\)/);
+  assert.match(labSrc, /Map changes\. /);
+  const res = analyze('The maps show a village in 2000 and 2020.\n\nOverall, the village became much more built up.\n\nIn the north, the farmland was replaced by a housing estate. The school in the centre was extended and a playground was added. The pond beside the road was filled in and a car park was built.', { ...map, task: 1 });
+  assert.equal(status(res, 'Câu bị động quá khứ'), 'ok');
+  assert.equal(status(res, 'Từ chỉ vị trí'), 'ok');
+  assert.equal(status(res, 'Ít số liệu'), undefined, 'a map has no data points to count');
+  assert.equal(status(res, 'Từ chỉ xu hướng'), undefined);
+});
+
+test('there are many essay prompts across all five Task 2 types', () => {
+  const byType = {};
+  for (const p of D.task2) byType[p.type] = (byType[p.type] || 0) + 1;
+  for (const k of Object.keys(D.task2Types)) assert.ok(byType[k] >= 3, k + ' has at least 3 prompts');
+  for (const p of D.task2) assert.ok(p.seeds && p.seeds.length >= 3 && p.question.length > 60, p.id);
 });
